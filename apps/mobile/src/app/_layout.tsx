@@ -30,6 +30,8 @@ function Routes() {
       <Stack.Screen name="event/[id]" options={{ presentation: "modal" }} />
       <Stack.Screen name="group/[id]" options={{ presentation: "modal" }} />
       <Stack.Screen name="sign-in" options={{ presentation: "modal" }} />
+      <Stack.Screen name="post/new" options={{ presentation: "modal" }} />
+      <Stack.Screen name="person/[id]" options={{ presentation: "modal" }} />
     </Stack>
   );
 }

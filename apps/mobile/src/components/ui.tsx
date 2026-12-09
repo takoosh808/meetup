@@ -1,7 +1,8 @@
 import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import type { ComponentProps, ReactNode } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View, type PressableProps, type StyleProp, type ViewStyle } from "react-native";
-import { activityIcon } from "@/lib/events";
+import Animated, { FadeInDown } from "react-native-reanimated";
+import { activities, activityIcon, type ActivityType, type Setting } from "@/lib/events";
 import { color, radius, type } from "@/lib/theme";
 
 // Every tappable thing presses the same way.
@@ -123,7 +124,47 @@ export const Counts = ({ interested = 0, here = 0 }: { interested?: number; here
   </View>
 );
 
+export const Initials = ({ name }: { name: string }) => (
+  <View style={styles.initials}>
+    <Text style={styles.initialsText}>{name.split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase()}</Text>
+  </View>
+);
+
+const settings = [
+  { id: "outdoor", label: "Outdoor", icon: "sunny" },
+  { id: "indoor", label: "Indoor", icon: "home" },
+] as const;
+
+// Indoor or outdoor first, then that side's activities. `anyLabel` adds "any" choices (filters).
+export function ActivityPicker({ setting, activity, onChange, anyLabel }: {
+  setting: Setting | "all"; activity: ActivityType | "all";
+  onChange: (setting: Setting | "all", activity: ActivityType | "all") => void; anyLabel?: string;
+}) {
+  return (
+    <View style={styles.picker}>
+      <View style={styles.wrap}>
+        {anyLabel ? <Chip label={anyLabel} active={setting === "all"} onPress={() => onChange("all", "all")} /> : null}
+        {settings.map((s) => (
+          <Chip key={s.id} label={s.label} icon={s.icon} active={setting === s.id} onPress={() => onChange(s.id, "all")} />
+        ))}
+      </View>
+      {setting === "all" ? null : (
+        <Animated.View key={setting} entering={FadeInDown.duration(220)} style={styles.wrap}>
+          {anyLabel ? <Chip label={`Any ${setting}`} active={activity === "all"} onPress={() => onChange(setting, "all")} /> : null}
+          {activities.filter((a) => a.setting === setting).map((a) => (
+            <Chip key={a.id} label={a.label} active={activity === a.id} onPress={() => onChange(setting, a.id)} />
+          ))}
+        </Animated.View>
+      )}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  picker: { gap: 12 },
+  initials: { width: 48, height: 48, borderRadius: 24, backgroundColor: color.raised, alignItems: "center", justifyContent: "center" },
+  initialsText: { color: color.text, fontWeight: "800", fontSize: 16 },
+  wrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   button: { minHeight: 52, borderRadius: radius.pill, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, paddingHorizontal: 22 },
   primary: { backgroundColor: color.accent },
   secondary: { backgroundColor: color.raised },

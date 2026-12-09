@@ -3,10 +3,10 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { ActivityBadge, Button, Chip, IconButton, Row } from "@/components/ui";
+import { ActivityBadge, ActivityPicker, Button, IconButton, Row } from "@/components/ui";
 import { api, type Group } from "@/lib/api";
 import { useRequireUser } from "@/lib/auth";
-import { activities, activityLabel, formatWhen, type ActivityType } from "@/lib/events";
+import { activityLabel, formatWhen, type ActivityType, type Setting } from "@/lib/events";
 import { keys } from "@/lib/queries";
 import { enablePush } from "@/lib/push";
 import { color, field, radius, type } from "@/lib/theme";
@@ -94,10 +94,11 @@ function GroupDetail({ id }: { id: string }) {
 function NewGroup() {
   const queryClient = useQueryClient();
   const [name, setName] = useState("");
-  const [activity, setActivity] = useState<ActivityType>("volleyball");
+  const [setting, setSetting] = useState<Setting | "all">("all");
+  const [activity, setActivity] = useState<ActivityType | "all">("all");
   const [description, setDescription] = useState("");
   const create = useMutation({
-    mutationFn: () => api.createGroup(name.trim(), activity, description.trim() || undefined),
+    mutationFn: () => api.createGroup(name.trim(), activity as ActivityType, description.trim() || undefined),
     onSuccess: async ({ group }) => {
       await queryClient.invalidateQueries({ queryKey: ["groups"] });
       router.replace({ pathname: "/group/[id]", params: { id: group.id } });
@@ -109,15 +110,13 @@ function NewGroup() {
         <Text style={type.title}>New group</Text>
         <TextInput value={name} onChangeText={setName} placeholder="Tuesday night hoops" placeholderTextColor={color.muted}
           style={styles.input} maxLength={80} accessibilityLabel="Group name" />
-        <View style={styles.wrap}>
-          {activities.map((a) => <Chip key={a.id} label={a.label} active={activity === a.id} onPress={() => setActivity(a.id)} />)}
-        </View>
+        <ActivityPicker setting={setting} activity={activity} onChange={(s, a) => { setSetting(s); setActivity(a); }} />
         <TextInput value={description} onChangeText={setDescription} placeholder="Who it's for, where you usually play" placeholderTextColor={color.muted}
           style={[styles.input, styles.multiline]} multiline maxLength={300} accessibilityLabel="Description" />
         {create.error ? <Text style={styles.error}>{create.error.message}</Text> : null}
       </ScrollView>
       <View style={styles.footer}>
-        <Button label="Create group" busy={create.isPending} disabled={name.trim().length < 2} onPress={() => create.mutate()} />
+        <Button label="Create group" busy={create.isPending} disabled={name.trim().length < 2 || activity === "all"} onPress={() => create.mutate()} />
       </View>
     </>
   );

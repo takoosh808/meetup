@@ -1,6 +1,6 @@
 import Constants from "expo-constants";
 import * as SecureStore from "expo-secure-store";
-import type { ActivityType, Session } from "./events";
+import type { ActivityType, Phase, Recurrence, Session } from "./events";
 
 // In development the phone reaches your PC at the same address it loads the app from (Metro),
 // so the API is found without typing an IP. Release builds use EXPO_PUBLIC_API_URL or the deployed API.
@@ -29,10 +29,25 @@ export interface GoingSession {
   checkin_radius_m: number; latitude: number; longitude: number; rsvp_status: string;
 }
 interface CommunityEvent { id: string; title: string; activity_type: ActivityType; status: string; scheduled_at: string; duration_minutes: number }
+export type StoryEvent = Pick<Session, "id" | "title" | "activity_type" | "status" | "scheduled_at" | "duration_minutes"
+  | "heading_there_count" | "checked_in_count" | "current_user_is_heading_there">;
+export interface Post {
+  id: string; body: string; created_at: string; author_id: string; author_name: string; phase: Phase;
+  session: StoryEvent | null;
+  /** After an event: its next run, if there is one. */
+  next_session: StoryEvent | null;
+}
+export interface Person { id: string; display_name: string; friendship?: Friendship["status"] | null; shared_count?: number; shares_group?: boolean }
+export interface Profile {
+  id: string; display_name: string; created_at: string; friendship: Friendship["status"] | null;
+  activities: ActivityType[]; shared_groups: { id: string; name: string; activity_type: ActivityType }[];
+  upcoming: Pick<Session, "id" | "title" | "activity_type" | "status" | "scheduled_at" | "duration_minutes">[];
+}
 export interface Location { latitude: number; longitude: number; accuracyM: number }
 export interface SessionInput {
   title: string; activityType: ActivityType; description?: string; scheduledAt: string; durationMinutes: number;
-  broadcastRadiusM: number; checkinRadiusM: number; shutoffRadiusM: number; recursWeekly: boolean;
+  broadcastRadiusM: number; checkinRadiusM: number; shutoffRadiusM: number;
+  recurrence: Recurrence; repeatDays: number[]; timezone: string;
   groupId?: string; anchor: Location;
 }
 
@@ -105,11 +120,19 @@ export const api = {
   groupEvents: (id: string) => request<{ events: CommunityEvent[] }>(`/community/groups/${id}/events`),
 
   friends: () => request<{ friendships: Friendship[] }>("/community/friends"),
-  findUser: (username: string) =>
-    request<{ user: { id: string; display_name: string } }>(`/community/friends/by-username?username=${encodeURIComponent(username)}`),
   requestFriend: (userId: string) => request<{ status: string }>("/community/friends/requests", send("POST", { userId })),
   answerFriend: (requesterId: string, decision: "accept" | "reject") =>
     request<{ status: string }>(`/community/friends/requests/${requesterId}/${decision}`, send("POST")),
+
+  posts: () => request<{ posts: Post[] }>("/community/posts"),
+  createPost: (body: string, sessionId?: string) => request<{ post: { id: string } }>("/community/posts", send("POST", { body, sessionId })),
+  deletePost: (id: string) => request<void>(`/community/posts/${id}`, send("DELETE")),
+  reportPost: (id: string) => request<void>(`/community/posts/${id}/report`, send("POST")),
+  blockUser: (id: string) => request<void>(`/community/users/${id}/block`, send("POST")),
+  people: (q: string, activity: string) =>
+    request<{ people: Person[] }>(`/community/people?q=${encodeURIComponent(q)}&activity=${encodeURIComponent(activity)}`),
+  profile: (id: string) => request<{ profile: Profile }>(`/community/users/${id}`),
+  suggestedPeople: () => request<{ people: Person[] }>("/community/people/suggested"),
 
   registerPushToken: (token: string) => request<void>("/notifications/expo-token", send("POST", { token })),
 };

@@ -4,18 +4,24 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Location from "expo-location";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
-import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import MapView from "react-native-maps";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { ActivityBadge, Button, Chip, Counts, IconButton } from "@/components/ui";
+import { ActivityBadge, ActivityPicker, Button, Chip, Counts, IconButton } from "@/components/ui";
 import { api, type SessionInput } from "@/lib/api";
-import { activities, endsAt, formatWhen, hostTab, type ActivityType, type Session } from "@/lib/events";
+import { activitySetting, describeRepeat, endsAt, formatWhen, hostTab, type ActivityType, type Recurrence, type Session, type Setting } from "@/lib/events";
 import { keys, useMine } from "@/lib/queries";
 import { color, field, darkMapStyle, radius, type } from "@/lib/theme";
 
 const WEEK = 7 * 86_400_000;
 const lengths = [60, 90, 120, 180];
 const checkinRadii = [25, 40, 75, 100];
+const repeats: { id: Recurrence; label: string }[] = [
+  { id: "none", label: "Never" }, { id: "daily", label: "Daily" }, { id: "weekly", label: "Weekly" }, { id: "monthly", label: "Monthly" },
+];
+const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+// The server works out "every Tuesday" in the host's own time zone.
+const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 // "Host again" keeps the weekday and time, on its next date from now.
 const nextOccurrence = (iso: string) => {
@@ -44,10 +50,12 @@ function EventForm({ existing, template }: { existing?: Session; template?: Sess
   const queryClient = useQueryClient();
   const base = existing ?? template;
   const [title, setTitle] = useState(base?.title ?? "");
-  const [activity, setActivity] = useState<ActivityType>(base?.activity_type ?? "volleyball");
+  const [setting, setSetting] = useState<Setting | "all">(base ? activitySetting(base.activity_type) ?? "all" : "all");
+  const [activity, setActivity] = useState<ActivityType | "all">(base?.activity_type ?? "all");
   const [when, setWhen] = useState(() => existing ? new Date(existing.scheduled_at) : template ? nextOccurrence(template.scheduled_at) : inAnHour());
   const [length, setLength] = useState(base?.duration_minutes ?? 120);
-  const [weekly, setWeekly] = useState(base?.recurs_weekly ?? false);
+  const [recurrence, setRecurrence] = useState<Recurrence>(base?.recurrence ?? "none");
+  const [repeatDays, setRepeatDays] = useState<number[]>(base?.repeat_days ?? []);
   const [groupId, setGroupId] = useState<string | null>(base?.group_id ?? null);
   const [description, setDescription] = useState(base?.description ?? "");
   const [checkinRadius, setCheckinRadius] = useState(base?.checkin_radius_m ?? 40);
@@ -78,8 +86,9 @@ function EventForm({ existing, template }: { existing?: Session; template?: Sess
   const save = useMutation({
     mutationFn: () => {
       const input: SessionInput = {
-        title: title.trim(), activityType: activity, description: description.trim() || undefined,
-        scheduledAt: when.toISOString(), durationMinutes: length, recursWeekly: weekly, groupId: groupId ?? undefined,
+        title: title.trim(), activityType: activity as ActivityType, description: description.trim() || undefined,
+        scheduledAt: when.toISOString(), durationMinutes: length, groupId: groupId ?? undefined,
+        recurrence, repeatDays: recurrence === "weekly" ? repeatDays : [], timezone,
         // The pin was placed by hand, so it's exact; the shutoff zone stays generous.
         anchor: { ...anchor!, accuracyM: 0 },
         checkinRadiusM: checkinRadius, broadcastRadiusM: Math.max(150, checkinRadius), shutoffRadiusM: 300,
@@ -98,6 +107,7 @@ function EventForm({ existing, template }: { existing?: Session; template?: Sess
 
   const submit = () => {
     if (title.trim().length < 3) return setError("Give it a name of at least 3 letters.");
+    if (activity === "all") return setError(setting === "all" ? "Pick indoor or outdoor, then an activity." : "Pick an activity.");
     if (!anchor) return setError("Move the map to where it's happening.");
     if (!existing && when.getTime() + length * 60_000 < Date.now()) return setError("That time has already passed.");
     setError(null);
@@ -109,7 +119,7 @@ function EventForm({ existing, template }: { existing?: Session; template?: Sess
     { text: "Cancel event", style: "destructive", onPress: () => act.mutate(() => api.deleteSession(existing!.id)) },
   ]);
 
-  const confirmEnd = () => Alert.alert("End this event now?", weekly ? "Next week's is scheduled automatically." : undefined, [
+  const confirmEnd = () => Alert.alert("End this event now?", recurrence !== "none" ? "The next one is scheduled automatically." : undefined, [
     { text: "Keep going", style: "cancel" },
     { text: "End event", style: "destructive", onPress: () => act.mutate(() => api.endSession(existing!.id)) },
   ]);
@@ -136,9 +146,7 @@ function EventForm({ existing, template }: { existing?: Session; template?: Sess
           </Field>
 
           <Field label="Activity">
-            <View style={styles.wrap}>
-              {activities.map((a) => <Chip key={a.id} label={a.label} active={activity === a.id} onPress={() => setActivity(a.id)} />)}
-            </View>
+            <ActivityPicker setting={setting} activity={activity} onChange={(s, a) => { setSetting(s); setActivity(a); }} />
           </Field>
 
           {live ? null : (
@@ -173,13 +181,25 @@ function EventForm({ existing, template }: { existing?: Session; template?: Sess
             </View>
           </Field>
 
-          <View style={styles.switchRow}>
-            <View style={{ flex: 1 }}>
-              <Text style={[type.body, { fontWeight: "700" }]}>Repeats weekly</Text>
-              <Text style={type.meta}>Next week’s appears as soon as this one ends.</Text>
+          <Field label="Repeats">
+            <View style={styles.wrap}>
+              {repeats.map((r) => <Chip key={r.id} label={r.label} active={recurrence === r.id} onPress={() => {
+                setRecurrence(r.id);
+                if (r.id === "weekly" && !repeatDays.length) setRepeatDays([when.getDay()]);
+              }} />)}
             </View>
-            <Switch value={weekly} onValueChange={setWeekly} trackColor={{ true: color.accent, false: color.raised }} accessibilityLabel="Repeats weekly" />
-          </View>
+            {recurrence === "weekly" ? (
+              <View style={styles.wrap}>
+                {weekdays.map((d, i) => <Chip key={d} label={d} active={repeatDays.includes(i)}
+                  onPress={() => setRepeatDays((days) => days.includes(i) ? days.filter((x) => x !== i) : [...days, i])} />)}
+              </View>
+            ) : null}
+            {recurrence !== "none" ? (
+              <Text style={type.meta}>
+                {describeRepeat({ recurrence, repeat_days: repeatDays, scheduled_at: when.toISOString() })}. The next one appears as soon as this one ends.
+              </Text>
+            ) : null}
+          </Field>
 
           {myGroups.length ? (
             <Field label="Group">
@@ -294,7 +314,6 @@ const styles = StyleSheet.create({
   mapFrame: { height: 220, borderRadius: radius.card, overflow: "hidden", backgroundColor: color.surface, alignItems: "center", justifyContent: "center" },
   mapWait: { textAlign: "center" },
   pin: { position: "absolute", top: "50%", left: "50%", marginLeft: -20, marginTop: -40 },
-  switchRow: { flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: color.surface, borderRadius: radius.tile, padding: 16 },
   advancedToggle: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44 },
   liveNote: { ...type.meta, color: color.accent },
   error: { color: color.danger, fontSize: 15 },

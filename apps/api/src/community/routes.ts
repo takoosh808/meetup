@@ -14,6 +14,14 @@ import {
   setGroupPriority,
   updateFriendRequest,
   findUserByUsername,
+  createPost,
+  deletePost,
+  listPosts,
+  reportPost,
+  searchPeople,
+  setBlocked,
+  suggestPeople,
+  getProfile,
   listFriendEvents,
   listGroupEvents,
 } from "./repository";
@@ -32,6 +40,10 @@ communityRouter.get("/groups", optionalAuth, async (req, res) => {
 
 communityRouter.get("/groups/:groupId/events", optionalAuth, async (req, res) => {
   res.json({ events: await listGroupEvents(req.params.groupId as string) });
+});
+
+communityRouter.get("/posts", optionalAuth, async (req, res) => {
+  res.json({ posts: await listPosts(req.userId ?? null) });
 });
 
 communityRouter.use(requireAuth);
@@ -104,4 +116,55 @@ communityRouter.get("/friends/by-username", async (req, res) => {
 
 communityRouter.get("/friends/:friendId/events", async (req, res) => {
   res.json({ events: await listFriendEvents(req.userId!, req.params.friendId) });
+});
+const postSchema = z.object({
+  body: z.string().trim().min(1, "Write something first").max(500, "Keep it under 500 characters"),
+  sessionId: z.string().uuid().optional(),
+});
+
+communityRouter.post("/posts", async (req, res) => {
+  const parsed = postSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
+  const post = await createPost(req.userId!, parsed.data.body, parsed.data.sessionId);
+  if (post === "rate_limited") return res.status(429).json({ error: "That's 10 posts today. Try again tomorrow." });
+  if (post === "no_session") return res.status(400).json({ error: "You can only post about upcoming events, or recap one you hosted or went to" });
+  res.status(201).json({ post });
+});
+
+communityRouter.delete("/posts/:postId", async (req, res) => {
+  if (!(await deletePost(req.params.postId, req.userId!))) return res.status(404).json({ error: "Post not found" });
+  res.status(204).send();
+});
+
+communityRouter.post("/posts/:postId/report", async (req, res) => {
+  await reportPost(req.params.postId, req.userId!);
+  res.status(204).send();
+});
+
+communityRouter.post("/users/:userId/block", async (req, res) => {
+  if (req.params.userId === req.userId) return res.status(400).json({ error: "You can't block yourself" });
+  await setBlocked(req.userId!, req.params.userId, true);
+  res.status(204).send();
+});
+
+communityRouter.delete("/users/:userId/block", async (req, res) => {
+  await setBlocked(req.userId!, req.params.userId, false);
+  res.status(204).send();
+});
+
+communityRouter.get("/people", async (req, res) => {
+  const q = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 60) : "";
+  const activity = z.enum(activityTypes).safeParse(req.query.activity);
+  if (q.length < 2 && !activity.success) return res.json({ people: [] });
+  res.json({ people: await searchPeople(req.userId!, q, activity.success ? activity.data : "") });
+});
+
+communityRouter.get("/people/suggested", async (req, res) => {
+  res.json({ people: await suggestPeople(req.userId!) });
+});
+
+communityRouter.get("/users/:userId", async (req, res) => {
+  const profile = await getProfile(req.userId!, req.params.userId);
+  if (!profile) return res.status(404).json({ error: "Person not found" });
+  res.json({ profile });
 });

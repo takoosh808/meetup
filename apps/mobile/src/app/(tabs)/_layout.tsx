@@ -3,7 +3,7 @@ import { Tabs } from "expo-router";
 import type { ComponentProps } from "react";
 import { StyleSheet, View } from "react-native";
 import { useLocationTracking } from "@/lib/queries";
-import { color } from "@/lib/theme";
+import { color, tabBar } from "@/lib/theme";
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
 
@@ -24,12 +24,13 @@ export default function TabsLayout() {
       screenOptions={{
         headerShown: false,
         tabBarShowLabel: false,
-        tabBarStyle: styles.bar,
+        tabBarStyle: tabBar,
         sceneStyle: { backgroundColor: color.bg },
       }}
     >
       <Tabs.Screen name="index" options={{ title: "Explore", tabBarAccessibilityLabel: "Explore", tabBarIcon: icon("search-outline", "search") }} />
       <Tabs.Screen name="hosting" options={{ title: "Hosting", tabBarAccessibilityLabel: "Hosting", tabBarIcon: icon("calendar-outline", "calendar") }} />
+      <Tabs.Screen name="discover" options={{ title: "Discover", tabBarAccessibilityLabel: "Discover", tabBarIcon: icon("megaphone-outline", "megaphone") }} />
       <Tabs.Screen name="groups" options={{ title: "Groups", tabBarAccessibilityLabel: "Groups and friends", tabBarIcon: icon("people-outline", "people") }} />
       <Tabs.Screen name="settings" options={{ title: "Settings", tabBarAccessibilityLabel: "Settings", tabBarIcon: icon("settings-outline", "settings") }} />
     </Tabs>
@@ -37,7 +38,6 @@ export default function TabsLayout() {
 }
 
 const styles = StyleSheet.create({
-  bar: { backgroundColor: color.bg, borderTopColor: color.line, height: 88, paddingTop: 10 },
   pill: { width: 64, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
   pillActive: { backgroundColor: color.raised },
 });

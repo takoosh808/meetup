@@ -151,7 +151,6 @@ export async function ensureSchema() {
       ADD COLUMN IF NOT EXISTS group_id UUID REFERENCES groups(id) ON DELETE SET NULL;
     `);
     await client.query(`
-      ALTER TABLE sessions ADD COLUMN IF NOT EXISTS recurs_weekly BOOLEAN NOT NULL DEFAULT false;
       ALTER TABLE sessions ADD COLUMN IF NOT EXISTS host_seen_at TIMESTAMPTZ;
       ALTER TABLE groups ADD COLUMN IF NOT EXISTS activity_type TEXT NOT NULL DEFAULT 'other';
       CREATE TABLE IF NOT EXISTS expo_push_tokens (
@@ -160,7 +159,48 @@ export async function ensureSchema() {
         updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
       );
       CREATE INDEX IF NOT EXISTS expo_push_tokens_user_id_idx ON expo_push_tokens (user_id);
-      CREATE INDEX IF NOT EXISTS sessions_recurring_idx ON sessions (status) WHERE recurs_weekly;
+    `);
+    await client.query(`
+      ALTER TABLE sessions ADD COLUMN IF NOT EXISTS recurrence TEXT NOT NULL DEFAULT 'none'
+        CHECK (recurrence IN ('none', 'daily', 'weekly', 'monthly'));
+      ALTER TABLE sessions ADD COLUMN IF NOT EXISTS repeat_days SMALLINT[] NOT NULL DEFAULT '{}';
+      ALTER TABLE sessions ADD COLUMN IF NOT EXISTS timezone TEXT NOT NULL DEFAULT 'UTC';
+      -- One-time move from the old weekly flag; a no-op once the column is gone.
+      DO $$ BEGIN
+        IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'sessions' AND column_name = 'recurs_weekly') THEN
+          UPDATE sessions SET recurrence = 'weekly', repeat_days = ARRAY[EXTRACT(DOW FROM scheduled_at)::smallint]
+          WHERE recurs_weekly;
+          ALTER TABLE sessions DROP COLUMN recurs_weekly;
+        END IF;
+      END $$;
+      DROP INDEX IF EXISTS sessions_recurring_idx;
+      CREATE INDEX IF NOT EXISTS sessions_repeating_idx ON sessions (status) WHERE recurrence <> 'none';
+
+      CREATE TABLE IF NOT EXISTS posts (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        author_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        session_id UUID REFERENCES sessions(id) ON DELETE SET NULL,
+        body TEXT NOT NULL,
+        hidden BOOLEAN NOT NULL DEFAULT false,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+      -- People search and suggestions look these up by user.
+      CREATE INDEX IF NOT EXISTS group_members_user_id_idx ON group_members (user_id);
+      CREATE INDEX IF NOT EXISTS session_attendance_user_id_idx ON session_attendance (user_id);
+      CREATE INDEX IF NOT EXISTS posts_feed_idx ON posts (created_at DESC) WHERE NOT hidden;
+      CREATE TABLE IF NOT EXISTS post_reports (
+        post_id UUID NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+        reporter_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        PRIMARY KEY (post_id, reporter_id)
+      );
+      CREATE TABLE IF NOT EXISTS user_blocks (
+        blocker_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        blocked_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        PRIMARY KEY (blocker_id, blocked_id),
+        CHECK (blocker_id <> blocked_id)
+      );
     `);
     await client.query(`
       CREATE INDEX IF NOT EXISTS sessions_host_id_idx ON sessions (host_id);

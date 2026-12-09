@@ -4,7 +4,7 @@ import { useDeferredValue, useMemo, useState } from "react";
 import { FlatList, RefreshControl, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ActivityBadge, Button, Chip, Empty, IconButton, Row, ScreenHeader, SearchField } from "@/components/ui";
-import { formatWhen, splitHosted, type HostTab, type Session } from "@/lib/events";
+import { describeRepeat, formatWhen, splitHosted, type HostTab, type Session } from "@/lib/events";
 import { useAuth } from "@/lib/auth";
 import { useMine } from "@/lib/queries";
 import { color } from "@/lib/theme";
@@ -18,13 +18,13 @@ const tabs: { id: HostTab; label: string }[] = [
 function subtitle(s: Session, tab: HostTab) {
   const counts = `${s.heading_there_count ?? 0} interested · ${s.checked_in_count ?? 0} here`;
   if (tab === "now") return `${formatWhen(s)} · ${counts}`;
-  if (tab === "upcoming") return `${formatWhen(s)}${s.recurs_weekly ? " · Weekly" : ""} · ${s.heading_there_count ?? 0} interested`;
+  if (tab === "upcoming") return `${[formatWhen(s), describeRepeat(s)].filter(Boolean).join(" · ")} · ${s.heading_there_count ?? 0} interested`;
   return `${new Date(s.scheduled_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })} · ${s.checked_in_count ?? 0} came`;
 }
 
 const emptyCopy: Record<HostTab, { title: string; body: string }> = {
   now: { title: "Nothing live", body: "Start an upcoming event when you get there, and people nearby see it right away." },
-  upcoming: { title: "Nothing planned", body: "Plan a game for later or set one to repeat every week." },
+  upcoming: { title: "Nothing planned", body: "Plan a game for later, or set one to repeat daily, weekly or monthly." },
   past: { title: "No past events", body: "Events you've hosted land here, ready to run again." },
 };
 

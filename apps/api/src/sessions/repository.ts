@@ -1,4 +1,7 @@
 import { pool } from "../db";
+import { nextOccurrence, type Recurrence } from "./recurrence";
+
+interface RepeatRule { recurrence: Recurrence; repeatDays: number[]; timezone: string }
 
 export type SessionStatus = "scheduled" | "live" | "ended";
 
@@ -23,7 +26,9 @@ export interface SessionRecord {
   current_user_is_heading_there?: boolean | null;
   has_anchor?: boolean;
   checked_in_count?: number;
-  recurs_weekly?: boolean;
+  recurrence?: Recurrence;
+  repeat_days?: number[];
+  timezone?: string;
   group_id?: string | null;
   host_name?: string;
   group_name?: string | null;
@@ -36,7 +41,7 @@ const sessionColumns = `
   sessions.description, sessions.status, sessions.scheduled_at, sessions.duration_minutes,
   sessions.broadcast_radius_m, sessions.checkin_radius_m, sessions.shutoff_radius_m,
   sessions.started_at, sessions.ended_at, sessions.created_at,
-  sessions.recurs_weekly, sessions.group_id,
+  sessions.recurrence, sessions.repeat_days, sessions.timezone, sessions.group_id,
   sessions.anchor_location IS NOT NULL AS has_anchor
 `;
 
@@ -52,18 +57,17 @@ export async function createSession(params: {
   durationMinutes: number;
   anchor?: { latitude: number; longitude: number; accuracyM: number };
   groupId?: string;
-  recursWeekly?: boolean;
-}): Promise<SessionRecord> {
+} & RepeatRule): Promise<SessionRecord> {
   const result = await pool.query<SessionRecord>(
     `INSERT INTO sessions (
        host_id, title, activity_type, description, scheduled_at,
        broadcast_radius_m, checkin_radius_m, shutoff_radius_m, anchor_location, anchor_accuracy_m, group_id, duration_minutes,
-       recurs_weekly
+       recurrence, repeat_days, timezone
      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
        CASE WHEN $9::double precision IS NULL OR $10::double precision IS NULL
          THEN NULL
          ELSE ST_SetSRID(ST_MakePoint($10, $9), 4326)::geography
-      END, $11, $12, $13, $14)
+      END, $11, $12, $13, $14, $15, $16)
      RETURNING ${sessionColumns}`,
     [
       params.hostId,
@@ -79,7 +83,7 @@ export async function createSession(params: {
       params.anchor?.accuracyM ?? 0,
       params.groupId ?? null,
       params.durationMinutes,
-      params.recursWeekly ?? false,
+      params.recurrence, params.repeatDays, params.timezone,
     ]
   );
   return result.rows[0];
@@ -96,8 +100,7 @@ export async function updateSession(sessionId: string, hostId: string, params: {
   durationMinutes: number;
   anchor: { latitude: number; longitude: number; accuracyM: number };
   groupId?: string;
-  recursWeekly?: boolean;
-}): Promise<SessionRecord | null> {
+} & RepeatRule): Promise<SessionRecord | null> {
   // A live event keeps its start time and place; everything else is editable until it ends.
   const result = await pool.query<SessionRecord>(
     `UPDATE sessions SET
@@ -107,14 +110,14 @@ export async function updateSession(sessionId: string, hostId: string, params: {
        anchor_location = CASE WHEN status = 'live' THEN anchor_location
          ELSE ST_SetSRID(ST_MakePoint($11, $10), 4326)::geography END,
        anchor_accuracy_m = CASE WHEN status = 'live' THEN anchor_accuracy_m ELSE $12 END,
-       group_id = $13, duration_minutes = $14, recurs_weekly = $15
+       group_id = $13, duration_minutes = $14, recurrence = $15, repeat_days = $16, timezone = $17
      WHERE id = $1 AND host_id = $2 AND status <> 'ended'
      RETURNING ${sessionColumns}`,
     [
       sessionId, hostId, params.title, params.activityType, params.description ?? null,
       params.scheduledAt, params.broadcastRadiusM, params.checkinRadiusM, params.shutoffRadiusM,
       params.anchor.latitude, params.anchor.longitude, params.anchor.accuracyM,
-      params.groupId ?? null, params.durationMinutes, params.recursWeekly ?? false,
+      params.groupId ?? null, params.durationMinutes, params.recurrence, params.repeatDays, params.timezone,
     ]
   );
   return result.rows[0] ?? null;
@@ -129,39 +132,46 @@ export async function deleteSession(sessionId: string, hostId: string) {
   return result.rowCount === 1;
 }
 
-const WEEK = "INTERVAL '7 days'";
-
-// Weekly events: an ended one spawns next week's copy; one whose window passed unstarted moves forward.
-export async function rollRecurringSessions() {
-  await pool.query(
-    `WITH ended AS (
-       UPDATE sessions SET recurs_weekly = false
-       WHERE recurs_weekly AND status = 'ended'
-       RETURNING *
-     )
-     INSERT INTO sessions (
-       host_id, title, activity_type, description, scheduled_at, duration_minutes,
-       broadcast_radius_m, checkin_radius_m, shutoff_radius_m, anchor_location, anchor_accuracy_m,
-       group_id, recurs_weekly
-     )
-     SELECT host_id, title, activity_type, description,
-       scheduled_at + ${WEEK} * GREATEST(1, CEIL(EXTRACT(EPOCH FROM now() - scheduled_at) / 604800)),
-       duration_minutes, broadcast_radius_m, checkin_radius_m, shutoff_radius_m,
-       anchor_location, anchor_accuracy_m, group_id, true
-     FROM ended`
+// Repeating events: an ended one spawns its next copy; one whose window passed unstarted moves forward.
+export async function rollRecurringSessions(now = new Date()) {
+  const due = await pool.query<{
+    id: string; status: string; scheduled_at: Date; recurrence: Recurrence; repeat_days: number[]; timezone: string;
+  }>(
+    `SELECT id, status, scheduled_at, recurrence, repeat_days, timezone FROM sessions
+     WHERE recurrence <> 'none'
+       AND (status = 'ended' OR (status = 'scheduled' AND scheduled_at + duration_minutes * INTERVAL '1 minute' <= $1))`,
+    [now]
   );
-  await pool.query(
-    `WITH moved AS (
-       UPDATE sessions
-       SET scheduled_at = scheduled_at + ${WEEK} * CEIL(
-         EXTRACT(EPOCH FROM now() - (scheduled_at + duration_minutes * INTERVAL '1 minute')) / 604800
-       )
-       WHERE recurs_weekly AND status = 'scheduled'
-         AND scheduled_at + duration_minutes * INTERVAL '1 minute' <= now()
-       RETURNING id
-     )
-     DELETE FROM session_attendance WHERE session_id IN (SELECT id FROM moved)`
-  );
+  for (const row of due.rows) {
+    const next = nextOccurrence(row.scheduled_at, { recurrence: row.recurrence, repeatDays: row.repeat_days, timeZone: row.timezone }, now);
+    if (!next) continue;
+    if (row.status === "ended") {
+      // Claiming the row (recurrence -> none) and inserting the copy in one statement keeps two instances from both copying it.
+      await pool.query(
+        `WITH claimed AS (
+           UPDATE sessions SET recurrence = 'none' WHERE id = $1 AND recurrence <> 'none' RETURNING *
+         )
+         INSERT INTO sessions (
+           host_id, title, activity_type, description, scheduled_at, duration_minutes,
+           broadcast_radius_m, checkin_radius_m, shutoff_radius_m, anchor_location, anchor_accuracy_m,
+           group_id, recurrence, repeat_days, timezone
+         )
+         SELECT host_id, title, activity_type, description, $2, duration_minutes,
+           broadcast_radius_m, checkin_radius_m, shutoff_radius_m, anchor_location, anchor_accuracy_m,
+           group_id, $3, repeat_days, timezone
+         FROM claimed`,
+        [row.id, next, row.recurrence]
+      );
+    } else {
+      await pool.query(
+        `WITH moved AS (
+           UPDATE sessions SET scheduled_at = $2 WHERE id = $1 AND scheduled_at = $3 RETURNING id
+         )
+         DELETE FROM session_attendance WHERE session_id IN (SELECT id FROM moved)`,
+        [row.id, next, row.scheduled_at]
+      );
+    }
+  }
 }
 
 export async function listSessionsByHost(hostId: string): Promise<SessionRecord[]> {

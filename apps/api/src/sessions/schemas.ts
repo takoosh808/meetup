@@ -1,12 +1,17 @@
 import { z } from "zod";
+import { isTimeZone, recurrences } from "./recurrence";
 
-export const activityTypes = [
-  "volleyball",
-  "basketball",
-  "soccer",
-  "running",
-  "other",
+// Keep in step with apps/mobile/src/lib/events.ts (which adds labels and icons).
+export const outdoorActivities = [
+  "volleyball", "basketball", "football", "soccer", "cricket", "tennis", "pickleball",
+  "running", "cycling", "hiking", "frisbee", "golf", "skateboarding", "outdoor_other",
 ] as const;
+export const indoorActivities = [
+  "chess", "board_games", "pottery", "karaoke", "bar_hopping", "painting", "dnd",
+  "video_games", "bowling", "climbing", "trivia", "dancing", "indoor_other",
+] as const;
+// "other" predates the indoor/outdoor split; existing rows still carry it.
+export const activityTypes = [...outdoorActivities, ...indoorActivities, "other"] as const;
 
 export const locationSchema = z.object({
   latitude: z.number().min(-90).max(90),
@@ -25,7 +30,10 @@ export const createSessionSchema = z
     checkinRadiusM: z.number().int().min(10).max(200).default(40),
     shutoffRadiusM: z.number().int().min(100).max(5000).default(300),
     groupId: z.string().uuid().optional(),
-    recursWeekly: z.boolean().default(false),
+    recurrence: z.enum(recurrences).default("none"),
+    // Local weekdays, 0 = Sunday; only used by weekly events (empty = the event's own weekday).
+    repeatDays: z.array(z.number().int().min(0).max(6)).max(7).default([]),
+    timezone: z.string().max(64).refine(isTimeZone, "Unknown time zone").default("UTC"),
     anchor: locationSchema,
   })
   .superRefine((session, ctx) => {

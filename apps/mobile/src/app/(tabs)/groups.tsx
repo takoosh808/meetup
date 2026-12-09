@@ -2,22 +2,24 @@ import { Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { useDeferredValue, useState } from "react";
-import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Button, Chip, Empty, IconButton, Row, ScreenHeader, SearchField } from "@/components/ui";
-import { api, type Friendship, type Group } from "@/lib/api";
+import { ActivityPicker, Button, Chip, Empty, IconButton, Initials, Row, ScreenHeader, SearchField } from "@/components/ui";
+import { api, type Friendship, type Group, type Person } from "@/lib/api";
 import { useAuth, useRequireUser } from "@/lib/auth";
-import { activities, activityIcon, activityLabel, type ActivityType } from "@/lib/events";
+import { activityIcon, activityLabel, activitySetting, type ActivityType, type Setting } from "@/lib/events";
 import { keys } from "@/lib/queries";
 import { color, radius, type } from "@/lib/theme";
 
+const titles = { groups: "Groups", friends: "Friends" };
+
 export default function GroupsScreen() {
-  const [view, setView] = useState<"groups" | "friends">("groups");
+  const [view, setView] = useState<keyof typeof titles>("groups");
   const requireUser = useRequireUser();
   return (
     <SafeAreaView style={styles.screen} edges={["top"]}>
       <ScreenHeader
-        title={view === "groups" ? "Groups" : "Friends"}
+        title={titles[view]}
         action={view === "groups" ? <IconButton icon="add" label="New group" onPress={requireUser(() => router.push("/group/new"))} /> : undefined}
       />
       <View style={styles.switcher}>
@@ -32,7 +34,7 @@ export default function GroupsScreen() {
 function GroupsView() {
   const requireUser = useRequireUser();
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState<"all" | "joined" | ActivityType>("all");
+  const [filter, setFilter] = useState<"all" | "joined" | Setting>("all");
   const q = useDeferredValue(search.trim());
   const groups = useQuery({
     queryKey: keys.groups(q),
@@ -40,7 +42,7 @@ function GroupsView() {
     placeholderData: (previous) => previous,
   });
   const rows = (groups.data ?? []).filter((g) =>
-    filter === "all" ? true : filter === "joined" ? g.is_member : g.activity_type === filter
+    filter === "all" ? true : filter === "joined" ? g.is_member : activitySetting(g.activity_type) === filter
   );
 
   return (
@@ -58,7 +60,8 @@ function GroupsView() {
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
             <Chip label="All" active={filter === "all"} onPress={() => setFilter("all")} />
             <Chip label="Joined" icon="star" active={filter === "joined"} onPress={() => setFilter("joined")} />
-            {activities.map((a) => <Chip key={a.id} label={a.label} active={filter === a.id} onPress={() => setFilter(a.id)} />)}
+            <Chip label="Outdoor" icon="sunny" active={filter === "outdoor"} onPress={() => setFilter("outdoor")} />
+            <Chip label="Indoor" icon="home" active={filter === "indoor"} onPress={() => setFilter("indoor")} />
           </ScrollView>
         </View>
       }
@@ -111,20 +114,27 @@ function FriendsView() {
 
 function FriendsList({ userId }: { userId: string }) {
   const queryClient = useQueryClient();
-  const [username, setUsername] = useState("");
-  const [message, setMessage] = useState<string | null>(null);
-  const friends = useQuery({ queryKey: keys.friends, queryFn: () => api.friends().then((r) => r.friendships) });
-  const refresh = () => queryClient.invalidateQueries({ queryKey: keys.friends });
+  const [search, setSearch] = useState("");
+  const [setting, setSetting] = useState<Setting | "all">("all");
+  const [activity, setActivity] = useState<ActivityType | "all">("all");
+  const q = useDeferredValue(search.trim());
+  const searching = q.length >= 2 || activity !== "all";
 
-  const add = useMutation({
-    mutationFn: async () => {
-      const { user: found } = await api.findUser(username.trim());
-      await api.requestFriend(found.id);
-      return found.display_name;
-    },
-    onSuccess: (name) => { setMessage(`Request sent to ${name}.`); setUsername(""); refresh(); },
-    onError: (e: Error) => setMessage(e.message === "User not found" ? "No one goes by that name." : e.message),
+  const friends = useQuery({ queryKey: keys.friends, queryFn: () => api.friends().then((r) => r.friendships) });
+  const suggested = useQuery({ queryKey: keys.suggested, queryFn: () => api.suggestedPeople().then((r) => r.people), enabled: !searching });
+  const a = activity === "all" ? "" : activity;
+  const results = useQuery({
+    queryKey: keys.people(q, a),
+    queryFn: () => api.people(q, a).then((r) => r.people),
+    enabled: searching,
+    placeholderData: (previous) => previous,
   });
+
+  const refresh = () => Promise.all([
+    queryClient.invalidateQueries({ queryKey: keys.friends }),
+    queryClient.invalidateQueries({ queryKey: ["people"] }),
+  ]);
+  const add = useMutation({ mutationFn: (id: string) => api.requestFriend(id), onSuccess: refresh });
   const answer = useMutation({
     mutationFn: ({ id, decision }: { id: string; decision: "accept" | "reject" }) => api.answerFriend(id, decision),
     onSuccess: refresh,
@@ -136,49 +146,73 @@ function FriendsList({ userId }: { userId: string }) {
   const sent = all.filter((f) => !f.incoming && f.status === "pending");
   const otherName = (f: Friendship) => (f.requester_id === userId ? f.addressee_name : f.requester_name);
 
+  const person = (p: Person, subtitle: string) => {
+    const open = () => router.push({ pathname: "/person/[id]", params: { id: p.id } });
+    const linked = p.friendship === "accepted" || p.friendship === "pending";
+    return (
+      <Row key={p.id} title={p.display_name} subtitle={subtitle} leading={<Initials name={p.display_name} />} onPress={open}
+        trailing={
+          <View style={styles.answer}>
+            <IconButton icon="person-circle-outline" label={`View ${p.display_name}'s profile`} onPress={open} />
+            {linked ? (
+              <IconButton icon="checkmark" label={p.friendship === "accepted" ? "Friends" : "Request sent"} active onPress={open} />
+            ) : (
+              <IconButton icon="person-add" label={`Add ${p.display_name} as a friend`} onPress={() => add.mutate(p.id)} />
+            )}
+          </View>
+        } />
+    );
+  };
+
   return (
     <ScrollView contentContainerStyle={styles.friends} keyboardShouldPersistTaps="handled"
-      refreshControl={<RefreshControl refreshing={friends.isRefetching} onRefresh={() => void friends.refetch()} tintColor={color.muted} />}>
-      <View style={styles.addRow}>
-        <TextInput value={username} onChangeText={setUsername} placeholder="Add by display name" placeholderTextColor={color.muted}
-          autoCapitalize="none" autoCorrect={false} style={styles.addInput} accessibilityLabel="Friend's display name"
-          onSubmitEditing={() => username.trim() && add.mutate()} />
-        <Button label="Add" busy={add.isPending} disabled={!username.trim()} onPress={() => add.mutate()} />
+      refreshControl={<RefreshControl refreshing={friends.isRefetching} onRefresh={() => void refresh()} tintColor={color.muted} />}>
+      <View style={[styles.controls, styles.friendsControls]}>
+        <SearchField value={search} onChangeText={setSearch} placeholder="Search people by name" />
+        <ActivityPicker setting={setting} activity={activity} anyLabel="Anyone" onChange={(st, ac) => { setSetting(st); setActivity(ac); }} />
       </View>
-      {message ? <Text style={[type.meta, styles.message]}>{message}</Text> : null}
 
-      {incoming.length ? <Section title="Requests" /> : null}
-      {incoming.map((f) => (
-        <Row key={f.requester_id} title={f.requester_name} subtitle="Wants to be friends" leading={<Initials name={f.requester_name} />}
-          trailing={
-            <View style={styles.answer}>
-              <IconButton icon="close" label={`Decline ${f.requester_name}`} onPress={() => answer.mutate({ id: f.requester_id, decision: "reject" })} />
-              <IconButton icon="checkmark" label={`Accept ${f.requester_name}`} active onPress={() => answer.mutate({ id: f.requester_id, decision: "accept" })} />
-            </View>
-          } />
-      ))}
+      {searching ? (
+        <>
+          <Section title={activity === "all" ? "People" : `Into ${activityLabel(activity)}`} />
+          {(results.data ?? []).map((p) => person(p,
+            p.friendship === "accepted" ? "Friend" : p.friendship === "pending" ? "Request pending" : activity === "all" ? "Not friends yet" : `Plays ${activityLabel(activity)}`))}
+          {results.data?.length === 0 ? <Empty title="No one found" body="Try another name, or pick a different activity." /> : null}
+        </>
+      ) : (
+        <>
+          {incoming.length ? <Section title="Requests" /> : null}
+          {incoming.map((f) => (
+            <Row key={f.requester_id} title={f.requester_name} subtitle="Wants to be friends" leading={<Initials name={f.requester_name} />}
+              trailing={
+                <View style={styles.answer}>
+                  <IconButton icon="close" label={`Decline ${f.requester_name}`} onPress={() => answer.mutate({ id: f.requester_id, decision: "reject" })} />
+                  <IconButton icon="checkmark" label={`Accept ${f.requester_name}`} active onPress={() => answer.mutate({ id: f.requester_id, decision: "accept" })} />
+                </View>
+              } />
+          ))}
 
-      <Section title={`Friends${accepted.length ? ` ${accepted.length}` : ""}`} />
-      {accepted.length === 0 && !friends.isLoading ? (
-        <Empty title="No friends yet" body="Add the people you play with to see what they're hosting." />
-      ) : accepted.map((f) => (
-        <Row key={`${f.requester_id}-${f.addressee_id}`} title={otherName(f)} subtitle="Friend" leading={<Initials name={otherName(f)} />} />
-      ))}
+          {suggested.data?.length ? <Section title="People you may know" /> : null}
+          {(suggested.data ?? []).map((p) => person(p,
+            p.shares_group ? `In ${p.shared_count === 1 ? "a group" : "groups"} with you` : `At ${p.shared_count === 1 ? "an event" : "events"} with you`))}
 
-      {sent.map((f) => (
-        <Row key={f.addressee_id} title={f.addressee_name} subtitle="Request sent" leading={<Initials name={f.addressee_name} />} />
-      ))}
+          <Section title={`Friends${accepted.length ? ` ${accepted.length}` : ""}`} />
+          {accepted.length === 0 && !friends.isLoading ? (
+            <Empty title="No friends yet" body="Search for the people you play with, or add someone from your groups." />
+          ) : accepted.map((f) => (
+            <Row key={`${f.requester_id}-${f.addressee_id}`} title={otherName(f)} subtitle="Friend" leading={<Initials name={otherName(f)} />} />
+          ))}
+
+          {sent.map((f) => (
+            <Row key={f.addressee_id} title={f.addressee_name} subtitle="Request sent" leading={<Initials name={f.addressee_name} />} />
+          ))}
+        </>
+      )}
     </ScrollView>
   );
 }
 
 const Section = ({ title }: { title: string }) => <Text style={[type.label, styles.section]}>{title}</Text>;
-
-const Initials = ({ name }: { name: string }) => (
-  <View style={styles.initials}>
-    <Text style={styles.initialsText}>{name.split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase()}</Text>
-  </View>
-);
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: color.bg },
@@ -194,11 +228,7 @@ const styles = StyleSheet.create({
   upcoming: { position: "absolute", bottom: 12, right: 12, color: color.text, backgroundColor: color.bg, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 4, fontSize: 13, fontWeight: "700", overflow: "hidden" },
   tileTitle: { ...type.body, fontWeight: "700", fontSize: 19 },
   friends: { paddingBottom: 40 },
-  addRow: { flexDirection: "row", gap: 10, paddingHorizontal: 20 },
-  addInput: { ...type.body, flex: 1, backgroundColor: color.surface, borderRadius: radius.pill, paddingHorizontal: 20, minHeight: 52 },
-  message: { paddingHorizontal: 20, paddingTop: 10 },
+  friendsControls: { paddingHorizontal: 20 },
   section: { color: color.muted, paddingHorizontal: 20, paddingTop: 28, paddingBottom: 6 },
   answer: { flexDirection: "row", gap: 8 },
-  initials: { width: 48, height: 48, borderRadius: 24, backgroundColor: color.raised, alignItems: "center", justifyContent: "center" },
-  initialsText: { color: color.text, fontWeight: "800", fontSize: 16 },
 });

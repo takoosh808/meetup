@@ -1,29 +1,56 @@
 import BottomSheet, { BottomSheetFlatList, BottomSheetModal, BottomSheetView } from "@gorhom/bottom-sheet";
 import * as Location from "expo-location";
-import { router } from "expo-router";
+import { router, useNavigation } from "expo-router";
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import MapView, { type Region } from "react-native-maps";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { EventCard } from "@/components/EventCard";
 import { EventMarker } from "@/components/EventMarker";
-import { Button, Chip, Empty, IconButton, SearchField } from "@/components/ui";
-import { activeFilterCount, activities, activityLabel, defaultFilters, filterEvents, rankEvents, searchRadiusM, type EventFilters, type Session } from "@/lib/events";
+import { Loader } from "@/components/Loader";
+import { ActivityPicker, Button, Chip, Empty, IconButton, SearchField } from "@/components/ui";
+import { activeFilterCount, activityLabel, dayKey, defaultFilters, filterEvents, rankEvents, searchRadiusM, timeFrames, type EventFilters, type Session, type TimeFrame } from "@/lib/events";
 import { useRequireUser } from "@/lib/auth";
 import { useNearby, useToggleGoing } from "@/lib/queries";
-import { color, darkMapStyle, radius, type } from "@/lib/theme";
+import { color, darkMapStyle, radius, tabBar, type } from "@/lib/theme";
 
 // Until we know where you are: a neutral continental view, never a fake city.
 const FALLBACK: Region = { latitude: 39.5, longitude: -98.35, latitudeDelta: 30, longitudeDelta: 30 };
+// About one town across.
+const CITY = 0.15;
 const SNAP_POINTS = ["16%", "50%", "90%"];
 const interestedSteps = [0, 5, 10, 25];
 const hereSteps = [0, 1, 5, 10];
+const frames = Object.entries(timeFrames) as [Exclude<TimeFrame, "any">, { label: string }][];
+
+// Today plus the next six days, as filter chips.
+function nextDays() {
+  const today = new Date();
+  return Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + i);
+    const label = i === 0 ? "Today" : i === 1 ? "Tomorrow" : d.toLocaleDateString(undefined, { weekday: "short", day: "numeric" });
+    return { key: dayKey(d), label };
+  });
+}
+
+const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+async function locate(): Promise<Region | null> {
+  const { granted } = await Location.requestForegroundPermissionsAsync();
+  if (!granted) return null;
+  const p = (await Location.getLastKnownPositionAsync()) ?? (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }));
+  return { latitude: p.coords.latitude, longitude: p.coords.longitude, latitudeDelta: CITY, longitudeDelta: CITY };
+}
 
 export default function ExploreScreen() {
   const insets = useSafeAreaInsets();
   const map = useRef<MapView>(null);
   const sheet = useRef<BottomSheet>(null);
   const filterSheet = useRef<BottomSheetModal>(null);
+  const whenSheet = useRef<BottomSheetModal>(null);
+  const [days] = useState(nextDays);
+  // The map mounts at your town, not a continent view that then zooms.
+  const [start, setStart] = useState<Region | null>(null);
   const [region, setRegion] = useState<Region | null>(null);
   const [filters, setFilters] = useState<EventFilters>(defaultFilters);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -31,17 +58,24 @@ export default function ExploreScreen() {
   const search = useDeferredValue(filters.search);
 
   useEffect(() => {
-    (async () => {
-      const { granted } = await Location.requestForegroundPermissionsAsync();
-      if (!granted) return setRegion(FALLBACK);
-      const p = (await Location.getLastKnownPositionAsync()) ?? (await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }));
-      const here = { latitude: p.coords.latitude, longitude: p.coords.longitude, latitudeDelta: 0.06, longitudeDelta: 0.06 };
-      setRegion(here);
-      map.current?.animateToRegion(here, 400);
-    })().catch(() => setRegion(FALLBACK));
+    let shown = false;
+    const show = (r: Region | null) => {
+      if (!shown) { shown = true; setStart(r ?? FALLBACK); setRegion(r ?? FALLBACK); }
+      else if (r) map.current?.animateToRegion(r, 400);
+    };
+    // A slow GPS fix shouldn't hold the app: open on the fallback after 6s and move when the fix lands.
+    const timer = setTimeout(() => show(null), 6000);
+    // The loader plays at least one full morph so it never just flickers.
+    Promise.all([locate(), wait(1100)]).then(([r]) => show(r)).catch(() => show(null)).finally(() => clearTimeout(timer));
+    return () => clearTimeout(timer);
   }, []);
 
-  const nearby = useNearby(region, searchRadiusM(region?.latitudeDelta ?? 0.06));
+  const navigation = useNavigation();
+  useEffect(() => {
+    navigation.setOptions({ tabBarStyle: start ? tabBar : { display: "none" } });
+  }, [navigation, start]);
+
+  const nearby = useNearby(region, searchRadiusM(region?.latitudeDelta ?? CITY));
   const toggleGoing = useToggleGoing();
   const events = useMemo(
     () => rankEvents(filterEvents(nearby.data ?? [], { ...filters, search })),
@@ -66,15 +100,22 @@ export default function ExploreScreen() {
 
   const recenter = async () => {
     const p = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-    map.current?.animateToRegion({ latitude: p.coords.latitude, longitude: p.coords.longitude, latitudeDelta: 0.06, longitudeDelta: 0.06 }, 400);
+    map.current?.animateToRegion({ latitude: p.coords.latitude, longitude: p.coords.longitude, latitudeDelta: CITY, longitudeDelta: CITY }, 400);
   };
+
+  if (!start) return <Loader />;
+
+  const activityChip = filters.activity !== "all" ? activityLabel(filters.activity)
+    : filters.setting === "outdoor" ? "Outdoor" : filters.setting === "indoor" ? "Indoor" : "Activity";
+  const whenChip = [days.find((d) => d.key === filters.day)?.label, filters.timeFrame !== "any" && timeFrames[filters.timeFrame].label]
+    .filter(Boolean).join(" · ") || "Any time";
 
   return (
     <View style={styles.screen}>
       <MapView
         ref={map}
         style={StyleSheet.absoluteFill}
-        initialRegion={FALLBACK}
+        initialRegion={start}
         onRegionChangeComplete={setRegion}
         onPress={() => setSelectedId(null)}
         showsUserLocation
@@ -96,9 +137,10 @@ export default function ExploreScreen() {
             <IconButton icon="options" label={`Filters${filterCount ? `, ${filterCount} on` : ""}`} active={filterCount > 0} onPress={() => filterSheet.current?.present()} />
             {filterCount ? <Text style={styles.badge}>{filterCount}</Text> : null}
           </View>
+          <Chip label={whenChip} icon="calendar" caret active={filters.day !== null || filters.timeFrame !== "any"} onPress={() => whenSheet.current?.present()} />
           <Chip label="My groups" icon="star" active={filters.myGroupsOnly} onPress={() => update("myGroupsOnly", !filters.myGroupsOnly)} />
           <Chip label="Live now" icon="radio-button-on" active={filters.liveOnly} onPress={() => update("liveOnly", !filters.liveOnly)} />
-          <Chip label={filters.activity === "all" ? "Activity" : activityLabel(filters.activity)} caret active={filters.activity !== "all"} onPress={() => filterSheet.current?.present()} />
+          <Chip label={activityChip} caret active={filters.setting !== "all"} onPress={() => filterSheet.current?.present()} />
         </ScrollView>
         <IconButton icon="locate" label="Show my location" onPress={() => recenter().catch(() => undefined)} style={[styles.locate, styles.shadow]} />
       </View>
@@ -145,12 +187,11 @@ export default function ExploreScreen() {
       <BottomSheetModal ref={filterSheet} backgroundStyle={styles.sheet} handleIndicatorStyle={styles.handle}>
         <BottomSheetView style={[styles.filters, { paddingBottom: insets.bottom + 16 }]}>
           <Text style={type.heading}>Filters</Text>
-          <FilterGroup title="Activity">
-            <Chip label="All" active={filters.activity === "all"} onPress={() => update("activity", "all")} />
-            {activities.map((a) => (
-              <Chip key={a.id} label={a.label} active={filters.activity === a.id} onPress={() => update("activity", a.id)} />
-            ))}
-          </FilterGroup>
+          <View style={styles.filterGroup}>
+            <Text style={[type.label, { color: color.muted }]}>Activity</Text>
+            <ActivityPicker setting={filters.setting} activity={filters.activity} anyLabel="Any"
+              onChange={(setting, activity) => setFilters((f) => ({ ...f, setting, activity }))} />
+          </View>
           <FilterGroup title="Interested">
             {interestedSteps.map((n) => (
               <Chip key={n} label={n ? `${n}+` : "Any"} active={filters.minInterested === n} onPress={() => update("minInterested", n)} />
@@ -164,6 +205,24 @@ export default function ExploreScreen() {
           <View style={styles.filterActions}>
             <Button label="Reset" variant="secondary" onPress={() => setFilters((f) => ({ ...defaultFilters, search: f.search }))} />
             <Button style={styles.grow} label={`Show ${events.length} events`} onPress={() => filterSheet.current?.dismiss()} />
+          </View>
+        </BottomSheetView>
+      </BottomSheetModal>
+
+      <BottomSheetModal ref={whenSheet} backgroundStyle={styles.sheet} handleIndicatorStyle={styles.handle}>
+        <BottomSheetView style={[styles.filters, { paddingBottom: insets.bottom + 16 }]}>
+          <Text style={type.heading}>When</Text>
+          <FilterGroup title="Day">
+            <Chip label="Any day" active={filters.day === null} onPress={() => update("day", null)} />
+            {days.map((d) => <Chip key={d.key} label={d.label} active={filters.day === d.key} onPress={() => update("day", d.key)} />)}
+          </FilterGroup>
+          <FilterGroup title="Time of day">
+            <Chip label="Any time" active={filters.timeFrame === "any"} onPress={() => update("timeFrame", "any")} />
+            {frames.map(([id, f]) => <Chip key={id} label={f.label} active={filters.timeFrame === id} onPress={() => update("timeFrame", id)} />)}
+          </FilterGroup>
+          <View style={styles.filterActions}>
+            <Button label="Reset" variant="secondary" onPress={() => setFilters((f) => ({ ...f, day: null, timeFrame: "any" }))} />
+            <Button style={styles.grow} label={`Show ${events.length} events`} onPress={() => whenSheet.current?.dismiss()} />
           </View>
         </BottomSheetView>
       </BottomSheetModal>

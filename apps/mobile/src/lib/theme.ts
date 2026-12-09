@@ -22,6 +22,9 @@ export const type = {
   label: { fontSize: 13, fontWeight: "800", letterSpacing: 1.2, textTransform: "uppercase", color: color.text },
 } as const;
 
+// Explore hides the tab bar during the loader and puts this back.
+export const tabBar = { backgroundColor: color.bg, borderTopColor: color.line, height: 88, paddingTop: 10 } as const;
+
 // Every text field in the app.
 export const field = { ...type.body, backgroundColor: color.surface, borderRadius: radius.tile, paddingHorizontal: 16, minHeight: 52 } as const;
 

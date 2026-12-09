@@ -206,10 +206,11 @@ describe("session lifecycle", () => {
     const id = created.body.session.id;
 
     const edited = await request(app).put(`/sessions/${id}`).set("Authorization", `Bearer ${token}`)
-      .send({ ...sessionPayload, title: "Renamed game", recursWeekly: true, anchor: { latitude: 34.02, longitude: -118.49 } });
+      .send({ ...sessionPayload, title: "Renamed game", recurrence: "weekly", repeatDays: [1, 3], timezone: "America/Los_Angeles", anchor: { latitude: 34.02, longitude: -118.49 } });
     expect(edited.status).toBe(200);
     expect(edited.body.session.title).toBe("Renamed game");
-    expect(edited.body.session.recurs_weekly).toBe(true);
+    expect(edited.body.session.recurrence).toBe("weekly");
+    expect(edited.body.session.repeat_days).toEqual([1, 3]);
 
     await request(app).post(`/sessions/${id}/start`).set("Authorization", `Bearer ${token}`);
     const deleteLive = await request(app).delete(`/sessions/${id}`).set("Authorization", `Bearer ${token}`);
@@ -219,14 +220,14 @@ describe("session lifecycle", () => {
     const deleted = await request(app).delete(`/sessions/${id}`).set("Authorization", `Bearer ${token}`);
     expect(deleted.status).toBe(204);
 
-    // Ending a weekly event queued next week's copy.
-    const next = await pool.query<{ scheduled_at: Date; status: string }>(
-      "SELECT scheduled_at, status FROM sessions WHERE title = 'Renamed game' AND host_id = (SELECT id FROM users WHERE email = $1)",
+    // Ending a repeating event queued its next copy, rule intact.
+    const next = await pool.query<{ scheduled_at: Date; status: string; recurrence: string; repeat_days: number[] }>(
+      "SELECT scheduled_at, status, recurrence, repeat_days FROM sessions WHERE title = 'Renamed game' AND host_id = (SELECT id FROM users WHERE email = $1)",
       [testEmail]
     );
     expect(next.rows).toHaveLength(1);
-    expect(next.rows[0].status).toBe("scheduled");
-    expect(next.rows[0].scheduled_at.getTime()).toBeGreaterThan(Date.now() + 6 * 24 * 3600 * 1000);
+    expect(next.rows[0]).toMatchObject({ status: "scheduled", recurrence: "weekly", repeat_days: [1, 3] });
+    expect(next.rows[0].scheduled_at.getTime()).toBeGreaterThan(Date.now());
     await pool.query("DELETE FROM sessions WHERE title = 'Renamed game'");
   });
 
@@ -234,7 +235,7 @@ describe("session lifecycle", () => {
     const created = await request(app).post("/sessions").set("Authorization", `Bearer ${token}`).send({
       ...sessionPayload,
       title: `${sessionPayload.title} weekly`,
-      recursWeekly: true,
+      recurrence: "weekly",
       scheduledAt: new Date(Date.now() - 3 * 3600 * 1000).toISOString(),
       anchor: { latitude: 34.0195, longitude: -118.4912 },
     });

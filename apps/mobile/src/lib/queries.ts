@@ -14,6 +14,10 @@ export const keys = {
   mine: ["mine"] as const,
   groups: (q: string) => ["groups", q] as const,
   friends: ["friends"] as const,
+  posts: ["posts"] as const,
+  people: (q: string, activity: string) => ["people", q, activity] as const,
+  suggested: ["people", "suggested"] as const,
+  profile: (id: string) => ["people", "profile", id] as const,
 };
 
 export function useNearby(center: { latitude: number; longitude: number } | null, radiusM: number) {
@@ -42,7 +46,7 @@ export function useMine() {
 export function useToggleGoing() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (session: Session) => api.toggleGoing(session.id),
+    mutationFn: (session: Pick<Session, "id" | "current_user_is_heading_there">) => api.toggleGoing(session.id),
     onMutate: async (session) => {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
       await queryClient.cancelQueries({ queryKey: ["nearby"] });
@@ -63,6 +67,7 @@ export function useToggleGoing() {
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ["nearby"] });
       queryClient.invalidateQueries({ queryKey: keys.going });
+      queryClient.invalidateQueries({ queryKey: keys.posts });
     },
   });
 }

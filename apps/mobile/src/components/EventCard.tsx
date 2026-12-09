@@ -1,7 +1,7 @@
 import { memo } from "react";
 import { Linking, Platform, StyleSheet, Text, View } from "react-native";
 import { api } from "@/lib/api";
-import { activityLabel, formatWhen, type Session } from "@/lib/events";
+import { activityLabel, describeRepeat, formatWhen, type Session } from "@/lib/events";
 import { color, radius, type } from "@/lib/theme";
 import { ActivityBadge, Button, Counts, IconButton } from "./ui";
 
@@ -16,6 +16,7 @@ export const EventCard = memo(function EventCard({ event, onToggleGoing, onClose
 }) {
   const going = event.current_user_is_heading_there === true;
   const here = event.current_user_rsvp === "checked_in";
+  const repeat = describeRepeat(event);
   const byline = [event.group_name, event.host_name && `Hosted by ${event.host_name}`].filter(Boolean).join(" · ");
 
   return (
@@ -34,7 +35,7 @@ export const EventCard = memo(function EventCard({ event, onToggleGoing, onClose
       <View style={styles.tags}>
         <Text style={styles.tag}>{activityLabel(event.activity_type)}</Text>
         <Text style={styles.tag}>{Math.round(event.duration_minutes / 6) / 10} hr</Text>
-        {event.recurs_weekly ? <Text style={styles.tag}>Weekly</Text> : null}
+        {repeat ? <Text style={styles.tag}>{repeat}</Text> : null}
         {event.in_my_group ? <Text style={[styles.tag, styles.tagAccent]}>Your group</Text> : null}
       </View>
 
