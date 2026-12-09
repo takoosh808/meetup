@@ -31,7 +31,7 @@ export default function TabsLayout() {
       <Tabs.Screen name="index" options={{ title: "Explore", tabBarAccessibilityLabel: "Explore", tabBarIcon: icon("search-outline", "search") }} />
       <Tabs.Screen name="hosting" options={{ title: "Hosting", tabBarAccessibilityLabel: "Hosting", tabBarIcon: icon("calendar-outline", "calendar") }} />
       <Tabs.Screen name="groups" options={{ title: "Groups", tabBarAccessibilityLabel: "Groups and friends", tabBarIcon: icon("people-outline", "people") }} />
-      <Tabs.Screen name="profile" options={{ title: "Profile", tabBarAccessibilityLabel: "Profile", tabBarIcon: icon("person-circle-outline", "person-circle") }} />
+      <Tabs.Screen name="settings" options={{ title: "Settings", tabBarAccessibilityLabel: "Settings", tabBarIcon: icon("settings-outline", "settings") }} />
     </Tabs>
   );
 }

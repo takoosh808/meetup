@@ -6,18 +6,19 @@ import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, Text
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Button, Chip, Empty, IconButton, Row, ScreenHeader, SearchField } from "@/components/ui";
 import { api, type Friendship, type Group } from "@/lib/api";
-import { useAuth } from "@/lib/auth";
+import { useAuth, useRequireUser } from "@/lib/auth";
 import { activities, activityIcon, activityLabel, type ActivityType } from "@/lib/events";
 import { keys } from "@/lib/queries";
 import { color, radius, type } from "@/lib/theme";
 
 export default function GroupsScreen() {
   const [view, setView] = useState<"groups" | "friends">("groups");
+  const requireUser = useRequireUser();
   return (
     <SafeAreaView style={styles.screen} edges={["top"]}>
       <ScreenHeader
         title={view === "groups" ? "Groups" : "Friends"}
-        action={view === "groups" ? <IconButton icon="add" label="New group" onPress={() => router.push("/group/new")} /> : undefined}
+        action={view === "groups" ? <IconButton icon="add" label="New group" onPress={requireUser(() => router.push("/group/new"))} /> : undefined}
       />
       <View style={styles.switcher}>
         <Chip label="Groups" icon="people" active={view === "groups"} onPress={() => setView("groups")} />
@@ -29,6 +30,7 @@ export default function GroupsScreen() {
 }
 
 function GroupsView() {
+  const requireUser = useRequireUser();
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<"all" | "joined" | ActivityType>("all");
   const q = useDeferredValue(search.trim());
@@ -65,7 +67,7 @@ function GroupsView() {
         <Empty
           title={q || filter !== "all" ? "No groups match" : "No groups yet"}
           body={q || filter !== "all" ? "Try another name or filter, or start the group yourself." : "Start one for your regular game; members get pinged when it's on."}
-          action={<Button label="Start a group" icon="add" onPress={() => router.push("/group/new")} />}
+          action={<Button label="Start a group" icon="add" onPress={requireUser(() => router.push("/group/new"))} />}
         />
       )}
     />
@@ -95,6 +97,19 @@ function GroupTile({ group }: { group: Group }) {
 
 function FriendsView() {
   const { user } = useAuth();
+  if (!user) {
+    return (
+      <Empty
+        title="See what friends are hosting"
+        body="Sign in to add the people you play with."
+        action={<Button label="Sign in" icon="person" onPress={() => router.push("/sign-in")} />}
+      />
+    );
+  }
+  return <FriendsList userId={user.id} />;
+}
+
+function FriendsList({ userId }: { userId: string }) {
   const queryClient = useQueryClient();
   const [username, setUsername] = useState("");
   const [message, setMessage] = useState<string | null>(null);
@@ -119,7 +134,7 @@ function FriendsView() {
   const incoming = all.filter((f) => f.incoming && f.status === "pending");
   const accepted = all.filter((f) => f.status === "accepted");
   const sent = all.filter((f) => !f.incoming && f.status === "pending");
-  const otherName = (f: Friendship) => (f.requester_id === user?.id ? f.addressee_name : f.requester_name);
+  const otherName = (f: Friendship) => (f.requester_id === userId ? f.addressee_name : f.requester_name);
 
   return (
     <ScrollView contentContainerStyle={styles.friends} keyboardShouldPersistTaps="handled"

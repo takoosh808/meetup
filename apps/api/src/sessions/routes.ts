@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { requireAuth } from "../auth/middleware";
+import { optionalAuth, requireAuth } from "../auth/middleware";
 import {
   createSession,
   deleteSession,
@@ -20,6 +20,15 @@ import { createSessionSchema, locationSchema, nearbySessionsSchema } from "./sch
 import { notifySessionStarted } from "../notifications/service";
 
 export const sessionRouter = Router();
+
+sessionRouter.get("/nearby", optionalAuth, async (req, res) => {
+  const parsed = nearbySessionsSchema.safeParse(req.query);
+  if (!parsed.success) {
+    return res.status(400).json({ error: "Invalid location query", details: parsed.error.flatten() });
+  }
+  const sessions = await listNearbySessions({ ...parsed.data, userId: req.userId ?? null });
+  res.json({ sessions });
+});
 
 sessionRouter.use(requireAuth);
 
@@ -82,15 +91,6 @@ sessionRouter.post("/:sessionId/end", async (req, res) => {
 
 sessionRouter.get("/going", async (req, res) => {
   res.json({ sessions: await listGoingSessions(req.userId!) });
-});
-
-sessionRouter.get("/nearby", async (req, res) => {
-  const parsed = nearbySessionsSchema.safeParse(req.query);
-  if (!parsed.success) {
-    return res.status(400).json({ error: "Invalid location query", details: parsed.error.flatten() });
-  }
-  const sessions = await listNearbySessions({ ...parsed.data, userId: req.userId! });
-  res.json({ sessions });
 });
 
 sessionRouter.post("/:sessionId/rsvp", async (req, res) => {

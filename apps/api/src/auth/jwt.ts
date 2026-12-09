@@ -1,6 +1,8 @@
 import jwt from "jsonwebtoken";
 
-const ACCESS_TOKEN_TTL = "1h";
+// shortcut: long-lived tokens with no revocation (password change doesn't sign out other devices);
+// add refresh tokens + a token version column if that matters.
+const ACCESS_TOKEN_TTL = "30d";
 
 function getSecret(): string {
   const secret = process.env.JWT_SECRET;

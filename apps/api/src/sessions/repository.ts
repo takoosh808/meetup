@@ -204,7 +204,7 @@ export async function listNearbySessions(params: {
   latitude: number;
   longitude: number;
   radiusM: number;
-  userId: string;
+  userId: string | null;
 }): Promise<SessionRecord[]> {
   const result = await pool.query<SessionRecord>(
      `SELECT ${sessionColumns},

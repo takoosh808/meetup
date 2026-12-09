@@ -5,6 +5,7 @@ import { FlatList, RefreshControl, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ActivityBadge, Button, Chip, Empty, IconButton, Row, ScreenHeader, SearchField } from "@/components/ui";
 import { formatWhen, splitHosted, type HostTab, type Session } from "@/lib/events";
+import { useAuth } from "@/lib/auth";
 import { useMine } from "@/lib/queries";
 import { color } from "@/lib/theme";
 
@@ -28,6 +29,23 @@ const emptyCopy: Record<HostTab, { title: string; body: string }> = {
 };
 
 export default function HostingScreen() {
+  const { user } = useAuth();
+  if (!user) {
+    return (
+      <SafeAreaView style={styles.screen} edges={["top"]}>
+        <ScreenHeader title="Hosting" />
+        <Empty
+          title="Host your own games"
+          body="Put a game on the map in a few taps, repeat it weekly, and see who’s coming and who’s there."
+          action={<Button label="Sign in to host" icon="person" onPress={() => router.push("/sign-in")} />}
+        />
+      </SafeAreaView>
+    );
+  }
+  return <HostingList />;
+}
+
+function HostingList() {
   const mine = useMine();
   const [search, setSearch] = useState("");
   const query = useDeferredValue(search).trim().toLowerCase();

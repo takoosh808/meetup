@@ -27,6 +27,19 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
   }
 }
 
+// Guests browse; a valid token just personalises the response. A bad token is treated as a guest.
+export function optionalAuth(req: Request, _res: Response, next: NextFunction) {
+  const header = req.headers.authorization;
+  if (header?.startsWith("Bearer ")) {
+    try {
+      req.userId = verifyAccessToken(header.slice("Bearer ".length)).sub;
+    } catch {
+      // expired or forged: carry on as a guest
+    }
+  }
+  next();
+}
+
 export async function requireAdmin(req: Request, res: Response, next: NextFunction) {
   if (!req.userId) return res.status(401).json({ error: "Authentication required" });
   const user = await findUserById(req.userId);

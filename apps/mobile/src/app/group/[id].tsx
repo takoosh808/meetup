@@ -5,10 +5,11 @@ import { ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-nat
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ActivityBadge, Button, Chip, IconButton, Row } from "@/components/ui";
 import { api, type Group } from "@/lib/api";
+import { useRequireUser } from "@/lib/auth";
 import { activities, activityLabel, formatWhen, type ActivityType } from "@/lib/events";
 import { keys } from "@/lib/queries";
 import { enablePush } from "@/lib/push";
-import { color, radius, type } from "@/lib/theme";
+import { color, field, radius, type } from "@/lib/theme";
 
 export default function GroupScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -24,6 +25,7 @@ export default function GroupScreen() {
 
 function GroupDetail({ id }: { id: string }) {
   const queryClient = useQueryClient();
+  const requireUser = useRequireUser();
   // The list is already cached from the Groups tab; this reads it, not the network.
   const groups = useQuery({ queryKey: keys.groups(""), queryFn: () => api.groups().then((r) => r.groups) });
   const cached = queryClient.getQueriesData<Group[]>({ queryKey: ["groups"] }).flatMap(([, list]) => list ?? []);
@@ -82,7 +84,7 @@ function GroupDetail({ id }: { id: string }) {
         ) : group.is_member ? (
           <Button label="Leave group" variant="secondary" busy={membership.isPending} onPress={() => membership.mutate(false)} />
         ) : (
-          <Button label="Join group" icon="star" busy={membership.isPending} onPress={() => membership.mutate(true)} />
+          <Button label="Join group" icon="star" busy={membership.isPending} onPress={requireUser(() => membership.mutate(true))} />
         )}
       </View>
     </>
@@ -128,7 +130,7 @@ const styles = StyleSheet.create({
   hero: { alignItems: "center", gap: 10, paddingVertical: 12 },
   center: { textAlign: "center" },
   switchRow: { flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: color.surface, borderRadius: radius.tile, padding: 16 },
-  input: { ...type.body, backgroundColor: color.surface, borderRadius: radius.tile, paddingHorizontal: 16, minHeight: 52 },
+  input: field,
   multiline: { minHeight: 96, paddingTop: 14, textAlignVertical: "top" },
   wrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   error: { color: color.danger, fontSize: 15 },

@@ -3,6 +3,7 @@ import * as Haptics from "expo-haptics";
 import * as Location from "expo-location";
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import { useAuth } from "./auth";
 import { askForAutoCheckin, syncGeofences, toLocation } from "./checkin";
 import type { Session } from "./events";
 import { enablePush } from "./push";
@@ -28,11 +29,15 @@ export function useNearby(center: { latitude: number; longitude: number } | null
   });
 }
 
-export const useGoing = () =>
-  useQuery({ queryKey: keys.going, queryFn: () => api.going().then((r) => r.sessions), refetchInterval: 60_000 });
+function useGoing() {
+  const { user } = useAuth();
+  return useQuery({ queryKey: keys.going, queryFn: () => api.going().then((r) => r.sessions), refetchInterval: 60_000, enabled: user !== null });
+}
 
-export const useMine = () =>
-  useQuery({ queryKey: keys.mine, queryFn: () => api.mine().then((r) => r.sessions), refetchInterval: 30_000 });
+export function useMine() {
+  const { user } = useAuth();
+  return useQuery({ queryKey: keys.mine, queryFn: () => api.mine().then((r) => r.sessions), refetchInterval: 30_000, enabled: user !== null });
+}
 
 export function useToggleGoing() {
   const queryClient = useQueryClient();

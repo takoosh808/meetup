@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { requireAuth } from "../auth/middleware";
+import { optionalAuth, requireAuth } from "../auth/middleware";
 import { activityTypes } from "../sessions/schemas";
 import {
   addGroupMember,
@@ -25,12 +25,16 @@ const groupSchema = z.object({
 });
 
 export const communityRouter = Router();
-communityRouter.use(requireAuth);
-
-communityRouter.get("/groups", async (req, res) => {
+communityRouter.get("/groups", optionalAuth, async (req, res) => {
   const search = typeof req.query.q === "string" ? req.query.q.slice(0, 80) : "";
-  res.json({ groups: await listGroupsForUser(req.userId!, search) });
+  res.json({ groups: await listGroupsForUser(req.userId ?? null, search) });
 });
+
+communityRouter.get("/groups/:groupId/events", optionalAuth, async (req, res) => {
+  res.json({ events: await listGroupEvents(req.params.groupId as string) });
+});
+
+communityRouter.use(requireAuth);
 
 communityRouter.post("/groups", async (req, res) => {
   const parsed = groupSchema.safeParse(req.body);
@@ -88,10 +92,6 @@ communityRouter.post("/friends/requests/:requesterId/reject", async (req, res) =
 communityRouter.post("/friends/:friendId/priority", async (req, res) => {
   await setFriendPriority(req.userId!, req.params.friendId, Boolean(req.body.priority));
   res.status(204).send();
-});
-
-communityRouter.get("/groups/:groupId/events", async (req, res) => {
-  res.json({ events: await listGroupEvents(req.params.groupId) });
 });
 
 communityRouter.get("/friends/by-username", async (req, res) => {

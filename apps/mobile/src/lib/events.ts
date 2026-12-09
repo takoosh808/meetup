@@ -1,7 +1,7 @@
 // Pure event logic: no React Native imports, so `npm test` runs it under plain Node.
 
 export type ActivityType = "volleyball" | "basketball" | "soccer" | "running" | "other";
-export type SessionStatus = "scheduled" | "live" | "ended";
+type SessionStatus = "scheduled" | "live" | "ended";
 
 export interface Session {
   id: string;
@@ -72,7 +72,8 @@ export function filterEvents(events: Session[], f: EventFilters): Session[] {
 
 // Live first, then your groups, then soonest.
 export function rankEvents(events: Session[]): Session[] {
-  return events.toSorted((a, b) =>
+  // Copy then sort: Hermes has no Array.prototype.toSorted yet.
+  return [...events].sort((a, b) =>
     Number(b.status === "live") - Number(a.status === "live") ||
     Number(b.in_my_group === true) - Number(a.in_my_group === true) ||
     new Date(a.scheduled_at).getTime() - new Date(b.scheduled_at).getTime()

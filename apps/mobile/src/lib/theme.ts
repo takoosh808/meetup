@@ -22,6 +22,9 @@ export const type = {
   label: { fontSize: 13, fontWeight: "800", letterSpacing: 1.2, textTransform: "uppercase", color: color.text },
 } as const;
 
+// Every text field in the app.
+export const field = { ...type.body, backgroundColor: color.surface, borderRadius: radius.tile, paddingHorizontal: 16, minHeight: 52 } as const;
+
 // Apple Maps follows the dark scheme on iOS; Android's Google map needs this style.
 export const darkMapStyle = [
   { elementType: "geometry", stylers: [{ color: "#1d1d1f" }] },

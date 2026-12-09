@@ -30,7 +30,7 @@ export async function createGroup(ownerId: string, name: string, description?: s
   return result.rows[0];
 }
 
-export async function listGroupsForUser(userId: string, search = "") {
+export async function listGroupsForUser(userId: string | null, search = "") {
   const result = await pool.query<GroupRecord>(
     `SELECT groups.id, groups.name, groups.description, groups.activity_type,
        owner.display_name AS owner_name,

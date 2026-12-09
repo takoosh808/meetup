@@ -7,12 +7,11 @@ The app is Expo / React Native in `apps/mobile`. The web app is no longer part o
 ```bash
 docker compose up          # Postgres + API on :4000
 cd apps/mobile
-cp .env.example .env       # set your PC's LAN IP, e.g. http://192.168.1.10:4000
 npm install
-npm run start:go           # scan the QR code with the Expo Go app on your iPhone
+npm start                  # scan the QR code with the Expo Go app on your iPhone
 ```
 
-Phone and PC must be on the same Wi-Fi. Windows may ask to allow Node through the firewall: allow it on private networks.
+Phone and PC must be on the same Wi-Fi. The app finds the API on your PC by itself. If it can't, open `http://<your PC's IP>:4000/health` in Safari on the phone: when that fails, Windows Firewall is blocking port 4000.
 
 Expo Go runs everything except **background check-in (geofencing)** and **push notifications**. Test those on TestFlight.
 

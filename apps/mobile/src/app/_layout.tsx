@@ -5,10 +5,14 @@ import { QueryClient, QueryClientProvider, focusManager } from "@tanstack/react-
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
-import { AppState } from "react-native";
+import { AppState, LogBox } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
-import { AuthProvider, useAuth } from "@/lib/auth";
+import { AuthProvider } from "@/lib/auth";
 import { color } from "@/lib/theme";
+
+// shortcut: @gorhom/bottom-sheet 5.2.14 (latest) passes deps to Reanimated 4's useAnimatedReaction,
+// which only warns on native; drop this line once a bottom-sheet release fixes it.
+LogBox.ignoreLogs(["Dependencies should only be used on the web"]);
 
 // Polling pauses while the app is in the background: no requests nobody sees.
 function useAppFocus() {
@@ -18,19 +22,14 @@ function useAppFocus() {
   }, []);
 }
 
+// No sign-in wall: guests land on the map; actions that need an account open the sign-in sheet.
 function Routes() {
-  const { user, isLoading } = useAuth();
-  if (isLoading) return null;
   return (
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: color.bg } }}>
-      <Stack.Protected guard={user !== null}>
-        <Stack.Screen name="(tabs)" />
-        <Stack.Screen name="event/[id]" options={{ presentation: "modal" }} />
-        <Stack.Screen name="group/[id]" options={{ presentation: "modal" }} />
-      </Stack.Protected>
-      <Stack.Protected guard={user === null}>
-        <Stack.Screen name="login" />
-      </Stack.Protected>
+      <Stack.Screen name="(tabs)" />
+      <Stack.Screen name="event/[id]" options={{ presentation: "modal" }} />
+      <Stack.Screen name="group/[id]" options={{ presentation: "modal" }} />
+      <Stack.Screen name="sign-in" options={{ presentation: "modal" }} />
     </Stack>
   );
 }

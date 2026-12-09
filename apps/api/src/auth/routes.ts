@@ -11,7 +11,7 @@ export const authRouter = Router();
 authRouter.post("/signup", async (req, res) => {
   const parsed = signupSchema.safeParse(req.body);
   if (!parsed.success) {
-    return res.status(400).json({ error: "Invalid input", details: parsed.error.flatten() });
+    return res.status(400).json({ error: parsed.error.issues[0].message, details: parsed.error.flatten() });
   }
   const { email, password, displayName } = parsed.data;
 
@@ -30,7 +30,7 @@ authRouter.post("/signup", async (req, res) => {
 authRouter.post("/login", async (req, res) => {
   const parsed = loginSchema.safeParse(req.body);
   if (!parsed.success) {
-    return res.status(400).json({ error: "Invalid input", details: parsed.error.flatten() });
+    return res.status(400).json({ error: parsed.error.issues[0].message, details: parsed.error.flatten() });
   }
   const { email, password } = parsed.data;
 

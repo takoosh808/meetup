@@ -87,6 +87,18 @@ describe("session lifecycle", () => {
 
   });
 
+  it("lets guests browse nearby events without personal fields", async () => {
+    const res = await request(app).get("/sessions/nearby?latitude=34.0195&longitude=-118.4912&radiusM=1000");
+    expect(res.status).toBe(200);
+    const match = res.body.sessions.find((session: { id: string }) => session.id === sessionId);
+    expect(match.current_user_is_heading_there).toBeNull();
+    expect(match.in_my_group).toBe(false);
+    const expired = await request(app).get("/sessions/nearby?latitude=34.0195&longitude=-118.4912").set("Authorization", "Bearer junk");
+    expect(expired.status).toBe(200);
+    const rsvp = await request(app).post(`/sessions/${sessionId}/rsvp`);
+    expect(rsvp.status).toBe(401);
+  });
+
   it("toggles an RSVP and includes the aggregate count", async () => {
     const deniedDirections = await request(app)
       .get(`/sessions/${sessionId}/directions`)

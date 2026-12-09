@@ -62,6 +62,14 @@ describe("community graph", () => {
     expect(denied.status).toBe(204);
   });
 
+  it("lets guests browse groups but not join them", async () => {
+    const browse = await request(app).get("/community/groups?q=sunday volley");
+    expect(browse.status).toBe(200);
+    expect(browse.body.groups[0].is_member).toBe(false);
+    const join = await request(app).post(`/community/groups/${groupId}/members`).send({});
+    expect(join.status).toBe(401);
+  });
+
   it("sends and accepts a friend request", async () => {
     const ownerId = (await request(app).get("/auth/me").set("Authorization", `Bearer ${ownerToken}`)).body.user.id;
     await request(app).post("/sessions").set("Authorization", `Bearer ${ownerToken}`).send({

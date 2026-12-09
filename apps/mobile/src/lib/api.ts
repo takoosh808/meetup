@@ -1,7 +1,17 @@
+import Constants from "expo-constants";
 import * as SecureStore from "expo-secure-store";
 import type { ActivityType, Session } from "./events";
 
-export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:4000";
+// In development the phone reaches your PC at the same address it loads the app from (Metro),
+// so the API is found without typing an IP. Release builds use EXPO_PUBLIC_API_URL or the deployed API.
+const devHost = __DEV__ ? Constants.expoConfig?.hostUri?.split(":")[0] : undefined;
+const API_URL = process.env.EXPO_PUBLIC_API_URL
+  ?? (devHost ? `http://${devHost}:4000` : "https://meetup-2ltu.onrender.com");
+const TIMEOUT_MS = 20_000;
+
+// The auth provider listens so a rejected token signs you out instead of failing every request.
+let onUnauthorized: () => void = () => undefined;
+export const setUnauthorizedHandler = (handler: () => void) => { onUnauthorized = handler; };
 export const TOKEN_KEY = "meetup.token";
 
 export interface User { id: string; email: string; displayName: string; isAdmin: boolean }
@@ -18,7 +28,7 @@ export interface GoingSession {
   id: string; title: string; status: string; scheduled_at: string; duration_minutes: number;
   checkin_radius_m: number; latitude: number; longitude: number; rsvp_status: string;
 }
-export interface CommunityEvent { id: string; title: string; activity_type: ActivityType; status: string; scheduled_at: string; duration_minutes: number }
+interface CommunityEvent { id: string; title: string; activity_type: ActivityType; status: string; scheduled_at: string; duration_minutes: number }
 export interface Location { latitude: number; longitude: number; accuracyM: number }
 export interface SessionInput {
   title: string; activityType: ActivityType; description?: string; scheduledAt: string; durationMinutes: number;
@@ -29,17 +39,30 @@ export interface SessionInput {
 // Read on every call so the background check-in task (no React tree) uses the same path.
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = await SecureStore.getItemAsync(TOKEN_KEY);
-  const res = await fetch(`${API_URL}${path}`, {
-    ...init,
-    headers: {
-      ...(init.body ? { "Content-Type": "application/json" } : {}),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...init.headers,
-    },
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}`, {
+      ...init,
+      signal: controller.signal,
+      headers: {
+        ...(init.body ? { "Content-Type": "application/json" } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...init.headers,
+      },
+    });
+  } catch {
+    throw new ApiError(0, controller.signal.aborted
+      ? "The server is taking too long. Try again in a moment."
+      : "Can't reach the server. Check your connection.");
+  } finally {
+    clearTimeout(timer);
+  }
+  if (res.status === 401 && token) onUnauthorized();
   if (res.status === 204) return undefined as T;
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(res.status, body.error ?? `Request failed (${res.status})`);
+  if (!res.ok) throw new ApiError(res.status, body.error ?? `Something went wrong (${res.status}).`);
   return body as T;
 }
 

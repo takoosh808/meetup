@@ -11,7 +11,7 @@ import { ActivityBadge, Button, Chip, Counts, IconButton } from "@/components/ui
 import { api, type SessionInput } from "@/lib/api";
 import { activities, endsAt, formatWhen, hostTab, type ActivityType, type Session } from "@/lib/events";
 import { keys, useMine } from "@/lib/queries";
-import { color, darkMapStyle, radius, type } from "@/lib/theme";
+import { color, field, darkMapStyle, radius, type } from "@/lib/theme";
 
 const WEEK = 7 * 86_400_000;
 const lengths = [60, 90, 120, 180];
@@ -263,15 +263,13 @@ function WhenPicker({ value, onChange }: { value: Date; onChange: (d: Date) => v
   if (Platform.OS === "ios") {
     return (
       <DateTimePicker value={value} mode="datetime" display="compact" minimumDate={new Date()} themeVariant="dark"
-        accentColor={color.accent} onChange={(_, d) => d && onChange(d)} style={{ alignSelf: "flex-start" }} />
+        accentColor={color.accent} onValueChange={(_, d) => onChange(d)} style={{ alignSelf: "flex-start" }} />
     );
   }
   // Android has no combined picker: date first, then time.
   const open = () => DateTimePickerAndroid.open({
     value, mode: "date", minimumDate: new Date(),
-    onChange: (e, date) => e.type === "set" && date && DateTimePickerAndroid.open({
-      value: date, mode: "time", onChange: (e2, time) => e2.type === "set" && time && onChange(time),
-    }),
+    onValueChange: (_, date) => DateTimePickerAndroid.open({ value: date, mode: "time", onValueChange: (__, time) => onChange(time) }),
   });
   return <Chip label={formatWhen({ status: "scheduled", scheduled_at: value.toISOString(), duration_minutes: 0 })} icon="calendar" onPress={open} />;
 }
@@ -290,7 +288,7 @@ const styles = StyleSheet.create({
   bar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 16, paddingVertical: 8 },
   form: { paddingHorizontal: 20, paddingBottom: 32, gap: 24 },
   field: { gap: 10 },
-  input: { ...type.body, backgroundColor: color.surface, borderRadius: radius.tile, paddingHorizontal: 16, minHeight: 52 },
+  input: field,
   multiline: { minHeight: 96, paddingTop: 14, textAlignVertical: "top" },
   wrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   mapFrame: { height: 220, borderRadius: radius.card, overflow: "hidden", backgroundColor: color.surface, alignItems: "center", justifyContent: "center" },

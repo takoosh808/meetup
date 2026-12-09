@@ -9,6 +9,7 @@ import { EventCard } from "@/components/EventCard";
 import { EventMarker } from "@/components/EventMarker";
 import { Button, Chip, Empty, IconButton, SearchField } from "@/components/ui";
 import { activeFilterCount, activities, activityLabel, defaultFilters, filterEvents, rankEvents, searchRadiusM, type EventFilters, type Session } from "@/lib/events";
+import { useRequireUser } from "@/lib/auth";
 import { useNearby, useToggleGoing } from "@/lib/queries";
 import { color, darkMapStyle, radius, type } from "@/lib/theme";
 
@@ -60,7 +61,8 @@ export default function ExploreScreen() {
     sheet.current?.snapToIndex(1);
   }, []);
 
-  const onGoing = useCallback((event: Session) => toggleGoing.mutate(event), [toggleGoing]);
+  const requireUser = useRequireUser();
+  const onGoing = useMemo(() => requireUser((event: Session) => toggleGoing.mutate(event)), [requireUser, toggleGoing]);
 
   const recenter = async () => {
     const p = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
@@ -132,7 +134,7 @@ export default function ExploreScreen() {
                 body={filterCount || filters.search ? "Loosen a filter or move the map." : "Be the first: start a game and people nearby will see it."}
                 action={filterCount || filters.search
                   ? <Button label="Clear filters" variant="secondary" onPress={() => setFilters(defaultFilters)} />
-                  : <Button label="Host an event" icon="add" onPress={() => router.push("/event/new")} />}
+                  : <Button label="Host an event" icon="add" onPress={requireUser(() => router.push("/event/new"))} />}
               />
             )
           }

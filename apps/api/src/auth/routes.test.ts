@@ -19,6 +19,8 @@ describe("auth flow", () => {
   it("rejects signup with invalid input", async () => {
     const res = await request(app).post("/auth/signup").send({ email: "not-an-email" });
     expect(res.status).toBe(400);
+    const short = await request(app).post("/auth/signup").send({ email: "a@example.com", password: "short", displayName: "A" });
+    expect(short.body.error).toBe("Password needs at least 8 characters");
   });
 
   it("signs up a new user", async () => {
@@ -29,6 +31,8 @@ describe("auth flow", () => {
     });
     expect(res.status).toBe(201);
     expect(res.body.token).toBeTypeOf("string");
+    const { exp, iat } = JSON.parse(Buffer.from(res.body.token.split(".")[1], "base64url").toString());
+    expect(exp - iat).toBe(30 * 24 * 3600);
     expect(res.body.user.email).toBe(testEmail);
     expect(res.body.user.passwordHash).toBeUndefined();
   });
