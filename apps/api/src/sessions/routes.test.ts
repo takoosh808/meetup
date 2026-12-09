@@ -27,7 +27,7 @@ const sessionPayload = {
   title: `Sunday Beach Volleyball ${Date.now()}`,
   activityType: "volleyball",
   description: "Open play at the south courts.",
-  scheduledAt: "2026-09-06T14:00:00.000Z",
+  scheduledAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
   broadcastRadiusM: 150,
   checkinRadiusM: 40,
   shutoffRadiusM: 300,
@@ -178,6 +178,29 @@ describe("session lifecycle", () => {
     expect(res.status).toBe(200);
     expect(res.body.sessions).toHaveLength(1);
     expect(res.body.sessions[0].id).toBe(sessionId);
+    expect(res.body.sessions[0].has_anchor).toBe(true);
+  });
+
+  it("returns 400 instead of crashing on a malformed session id", async () => {
+    const res = await request(app).post("/sessions/not-a-uuid/start").set("Authorization", `Bearer ${token}`);
+    expect(res.status).toBe(400);
+  });
+
+  it("hides scheduled sessions whose time window has passed", async () => {
+    const stale = await request(app)
+      .post("/sessions")
+      .set("Authorization", `Bearer ${token}`)
+      .send({
+        ...sessionPayload,
+        title: `${sessionPayload.title} stale`,
+        scheduledAt: new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString(),
+        anchor: { latitude: 34.0195, longitude: -118.4912 },
+      });
+    const nearby = await request(app)
+      .get("/sessions/nearby?latitude=34.0195&longitude=-118.4912&radiusM=1000")
+      .set("Authorization", `Bearer ${token}`);
+    expect(nearby.body.sessions.some((session: { id: string }) => session.id === stale.body.session.id)).toBe(false);
+    await pool.query("DELETE FROM sessions WHERE id = $1", [stale.body.session.id]);
   });
 
   it("includes a coarse host location fix in the server-side check-in tolerance", async () => {

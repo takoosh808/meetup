@@ -12,7 +12,7 @@ import {
   updateHostLocation,
   updateLiveTimeLimit,
 } from "./repository";
-import { createSessionSchema, nearbySessionsSchema } from "./schemas";
+import { createSessionSchema, locationSchema, nearbySessionsSchema } from "./schemas";
 import { notifySessionStarted } from "../notifications/service";
 
 export const sessionRouter = Router();
@@ -81,24 +81,14 @@ sessionRouter.get("/:sessionId/directions", async (req, res) => {
 });
 
 sessionRouter.post("/:sessionId/location", async (req, res) => {
-  const latitude = Number(req.body.latitude);
-  const longitude = Number(req.body.longitude);
-  const accuracyM = Number(req.body.accuracyM ?? 0);
-  if (
-    !Number.isFinite(latitude) || latitude < -90 || latitude > 90 ||
-    !Number.isFinite(longitude) || longitude < -180 || longitude > 180 ||
-    !Number.isFinite(accuracyM) || accuracyM < 0 || accuracyM > 500
-  ) {
-    return res.status(400).json({ error: "Invalid location" });
-  }
+  const parsed = locationSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid location" });
 
   try {
     const attendance = await updateAttendanceFromLocation({
       sessionId: req.params.sessionId,
       userId: req.userId!,
-      latitude,
-      longitude,
-      accuracyM,
+      ...parsed.data,
     });
     res.json(attendance);
   } catch {
@@ -107,24 +97,14 @@ sessionRouter.post("/:sessionId/location", async (req, res) => {
 });
 
 sessionRouter.post("/:sessionId/host-location", async (req, res) => {
-  const latitude = Number(req.body.latitude);
-  const longitude = Number(req.body.longitude);
-  const accuracyM = Number(req.body.accuracyM ?? 0);
-  if (
-    !Number.isFinite(latitude) || latitude < -90 || latitude > 90 ||
-    !Number.isFinite(longitude) || longitude < -180 || longitude > 180 ||
-    !Number.isFinite(accuracyM) || accuracyM < 0 || accuracyM > 500
-  ) {
-    return res.status(400).json({ error: "Invalid location" });
-  }
+  const parsed = locationSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "Invalid location" });
 
   try {
     const status = await updateHostLocation({
       sessionId: req.params.sessionId,
       hostId: req.userId!,
-      latitude,
-      longitude,
-      accuracyM,
+      ...parsed.data,
     });
     res.json({ status });
   } catch {

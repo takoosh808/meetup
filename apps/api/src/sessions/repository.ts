@@ -25,25 +25,13 @@ export interface SessionRecord {
   checked_in_count?: number;
 }
 
+// Qualified so it works in joined queries too; every endpoint returns the same shape.
 const sessionColumns = `
-  id, host_id, title, activity_type, description, status, scheduled_at, duration_minutes,
-  broadcast_radius_m, checkin_radius_m, shutoff_radius_m, started_at, ended_at, created_at,
-  anchor_location IS NOT NULL AS has_anchor
-`;
-
-const nearbySessionColumns = `
   sessions.id, sessions.host_id, sessions.title, sessions.activity_type,
   sessions.description, sessions.status, sessions.scheduled_at, sessions.duration_minutes,
   sessions.broadcast_radius_m, sessions.checkin_radius_m, sessions.shutoff_radius_m,
   sessions.started_at, sessions.ended_at, sessions.created_at,
   sessions.anchor_location IS NOT NULL AS has_anchor
-`;
-
-const hostSessionColumns = `
-  sessions.id, sessions.host_id, sessions.title, sessions.activity_type,
-  sessions.description, sessions.status, sessions.scheduled_at, sessions.duration_minutes,
-  sessions.broadcast_radius_m, sessions.checkin_radius_m, sessions.shutoff_radius_m,
-  sessions.started_at, sessions.ended_at, sessions.created_at
 `;
 
 export async function createSession(params: {
@@ -90,7 +78,7 @@ export async function createSession(params: {
 
 export async function listSessionsByHost(hostId: string): Promise<SessionRecord[]> {
   const result = await pool.query<SessionRecord>(
-    `SELECT ${hostSessionColumns},
+    `SELECT ${sessionColumns},
        COUNT(attendance.user_id) FILTER (WHERE attendance.rsvp_status = 'checked_in')::integer AS checked_in_count,
       COUNT(attendance.user_id) FILTER (WHERE attendance.is_heading_there)::integer AS heading_there_count
      FROM sessions
@@ -108,10 +96,11 @@ export async function transitionSession(
   hostId: string,
   status: "live" | "ended"
 ): Promise<SessionRecord | null> {
-  const timestampColumn = status === "live" ? "started_at" : "ended_at";
+  // Going live early pulls scheduled_at to now so the time window (scheduled_at + duration) starts when it really did.
+  const timestampColumns = status === "live" ? "started_at = now(), scheduled_at = LEAST(scheduled_at, now())" : "ended_at = now()";
   const result = await pool.query<SessionRecord>(
     `UPDATE sessions
-     SET status = $3, ${timestampColumn} = now()
+     SET status = $3, ${timestampColumns}
      WHERE id = $1 AND host_id = $2 AND status <> 'ended'
      RETURNING ${sessionColumns}`,
     [sessionId, hostId, status]
@@ -126,7 +115,7 @@ export async function listNearbySessions(params: {
   userId: string;
 }): Promise<SessionRecord[]> {
   const result = await pool.query<SessionRecord>(
-     `SELECT ${nearbySessionColumns},
+     `SELECT ${sessionColumns},
       ROUND(ST_Y(sessions.anchor_location::geometry)::numeric, 4)::double precision AS map_latitude,
       ROUND(ST_X(sessions.anchor_location::geometry)::numeric, 4)::double precision AS map_longitude,
        COUNT(attendance.user_id) FILTER (WHERE attendance.is_heading_there)::integer
@@ -138,6 +127,7 @@ export async function listNearbySessions(params: {
      FROM sessions
      LEFT JOIN session_attendance attendance ON attendance.session_id = sessions.id
      WHERE status IN ('scheduled', 'live')
+       AND sessions.scheduled_at + sessions.duration_minutes * INTERVAL '1 minute' > now()
        AND sessions.anchor_location IS NOT NULL
        AND ST_DWithin(
          sessions.anchor_location,
@@ -223,60 +213,35 @@ export async function updateAttendanceFromLocation(params: {
   }>(
     `UPDATE session_attendance attendance
      SET rsvp_status = CASE
-       WHEN ST_DWithin(
-         sessions.anchor_location,
-         ST_SetSRID(ST_MakePoint($4, $3), 4326)::geography,
-         sessions.checkin_radius_m + LEAST(GREATEST($5, 0), 100)
-           + LEAST(GREATEST(sessions.anchor_accuracy_m, 0), 150)
-       ) THEN 'checked_in'
-       WHEN attendance.rsvp_status = 'checked_in'
-         AND NOT ST_DWithin(
-           sessions.anchor_location,
-           ST_SetSRID(ST_MakePoint($4, $3), 4326)::geography,
-           sessions.checkin_radius_m + 20 + LEAST(GREATEST(sessions.anchor_accuracy_m, 0), 150)
-         )
+       WHEN geo.distance_m <= geo.enter_m THEN 'checked_in'
+       WHEN attendance.rsvp_status = 'checked_in' AND geo.distance_m > geo.exit_m
          AND attendance.outside_radius_since <= now() - INTERVAL '2 minutes' THEN 'heading_there'
        ELSE attendance.rsvp_status
      END,
      outside_radius_since = CASE
-       WHEN ST_DWithin(
-         sessions.anchor_location,
-         ST_SetSRID(ST_MakePoint($4, $3), 4326)::geography,
-         sessions.checkin_radius_m + LEAST(GREATEST($5, 0), 100)
-           + LEAST(GREATEST(sessions.anchor_accuracy_m, 0), 150)
-       ) THEN NULL
-       WHEN attendance.rsvp_status = 'checked_in'
-         AND NOT ST_DWithin(
-           sessions.anchor_location,
-           ST_SetSRID(ST_MakePoint($4, $3), 4326)::geography,
-           sessions.checkin_radius_m + 20 + LEAST(GREATEST(sessions.anchor_accuracy_m, 0), 150)
-         )
-         AND attendance.outside_radius_since IS NOT NULL
-         AND attendance.outside_radius_since <= now() - INTERVAL '2 minutes' THEN NULL
-       WHEN attendance.rsvp_status = 'checked_in'
-         AND NOT ST_DWithin(
-           sessions.anchor_location,
-           ST_SetSRID(ST_MakePoint($4, $3), 4326)::geography,
-           sessions.checkin_radius_m + 20 + LEAST(GREATEST(sessions.anchor_accuracy_m, 0), 150)
-         ) THEN COALESCE(attendance.outside_radius_since, now())
+       WHEN geo.distance_m <= geo.enter_m THEN NULL
+       WHEN attendance.rsvp_status = 'checked_in' AND geo.distance_m > geo.exit_m THEN CASE
+         WHEN attendance.outside_radius_since <= now() - INTERVAL '2 minutes' THEN NULL
+         ELSE COALESCE(attendance.outside_radius_since, now())
+       END
        ELSE NULL
      END,
      updated_at = now()
-     FROM sessions
-     WHERE attendance.session_id = sessions.id
-       AND attendance.session_id = $1
+     FROM (
+       SELECT id, checkin_radius_m,
+         ST_Distance(anchor_location, ST_SetSRID(ST_MakePoint($4, $3), 4326)::geography) AS distance_m,
+         checkin_radius_m + LEAST(GREATEST($5::double precision, 0), 100)
+           + LEAST(GREATEST(anchor_accuracy_m, 0), 150) AS enter_m,
+         -- leaving uses a fixed 20m slack instead of the phone's accuracy so a bad fix can't drop you
+         checkin_radius_m + 20 + LEAST(GREATEST(anchor_accuracy_m, 0), 150) AS exit_m
+       FROM sessions
+       WHERE id = $1 AND status IN ('scheduled', 'live') AND anchor_location IS NOT NULL
+     ) geo
+     WHERE attendance.session_id = geo.id
        AND attendance.user_id = $2
        AND attendance.rsvp_status IN ('heading_there', 'checked_in')
-       AND sessions.status IN ('scheduled', 'live')
-       AND sessions.anchor_location IS NOT NULL
-     RETURNING attendance.rsvp_status,
-       ST_Distance(
-         sessions.anchor_location,
-         ST_SetSRID(ST_MakePoint($4, $3), 4326)::geography
-       )::double precision AS distance_m,
-       sessions.checkin_radius_m,
-       sessions.checkin_radius_m + LEAST(GREATEST($5, 0), 100)
-         + LEAST(GREATEST(sessions.anchor_accuracy_m, 0), 150) AS effective_checkin_radius_m`,
+     RETURNING attendance.rsvp_status, geo.distance_m, geo.checkin_radius_m,
+       geo.enter_m AS effective_checkin_radius_m`,
     [params.sessionId, params.userId, params.latitude, params.longitude, params.accuracyM]
   );
   if (!result.rows[0]) {
@@ -299,31 +264,22 @@ export async function updateHostLocation(params: {
 }): Promise<"live" | "ended"> {
   const result = await pool.query<{ status: "live" | "ended" }>(
     `UPDATE sessions
-     SET status = CASE
-       WHEN NOT ST_DWithin(
-         sessions.anchor_location,
+     SET status = CASE WHEN geo.left_area THEN 'ended' ELSE 'live' END,
+     ended_at = CASE WHEN geo.left_area THEN now() ELSE sessions.ended_at END,
+     anchor_accuracy_m = GREATEST(sessions.anchor_accuracy_m, LEAST(GREATEST($5::double precision, 0), 150))
+     FROM (
+       SELECT id, NOT ST_DWithin(
+         anchor_location,
          ST_SetSRID(ST_MakePoint($4, $3), 4326)::geography,
-         sessions.shutoff_radius_m + LEAST(GREATEST($5, 0), 100)
-       ) THEN 'ended'
-       ELSE 'live'
-     END,
-     ended_at = CASE
-       WHEN NOT ST_DWithin(
-         sessions.anchor_location,
-         ST_SetSRID(ST_MakePoint($4, $3), 4326)::geography,
-         sessions.shutoff_radius_m + LEAST(GREATEST($5, 0), 100)
-       ) THEN now()
-       ELSE ended_at
-     END,
-     anchor_accuracy_m = GREATEST(
-       sessions.anchor_accuracy_m,
-       LEAST(GREATEST($5, 0), 150)
-     )
-     WHERE sessions.id = $1
+         shutoff_radius_m + LEAST(GREATEST($5::double precision, 0), 100)
+       ) AS left_area
+       FROM sessions WHERE id = $1
+     ) geo
+     WHERE sessions.id = geo.id
        AND sessions.host_id = $2
        AND sessions.status = 'live'
        AND sessions.anchor_location IS NOT NULL
-     RETURNING status`,
+     RETURNING sessions.status`,
     [params.sessionId, params.hostId, params.latitude, params.longitude, params.accuracyM]
   );
   if (!result.rows[0]) {

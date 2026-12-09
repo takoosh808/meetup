@@ -92,5 +92,5 @@ communityRouter.get("/friends/by-username", async (req, res) => {
 });
 
 communityRouter.get("/friends/:friendId/events", async (req, res) => {
-  res.json({ events: await listFriendEvents(req.params.friendId) });
+  res.json({ events: await listFriendEvents(req.userId!, req.params.friendId) });
 });

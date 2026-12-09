@@ -8,6 +8,12 @@ export const activityTypes = [
   "other",
 ] as const;
 
+export const locationSchema = z.object({
+  latitude: z.number().min(-90).max(90),
+  longitude: z.number().min(-180).max(180),
+  accuracyM: z.number().min(0).max(500).default(0),
+});
+
 export const createSessionSchema = z
   .object({
     title: z.string().trim().min(3).max(100),
@@ -19,12 +25,7 @@ export const createSessionSchema = z
     checkinRadiusM: z.number().int().min(10).max(200).default(40),
     shutoffRadiusM: z.number().int().min(100).max(5000).default(300),
     groupId: z.string().uuid().optional(),
-    anchor: z
-      .object({
-        latitude: z.number().min(-90).max(90),
-        longitude: z.number().min(-180).max(180),
-        accuracyM: z.number().min(0).max(500).default(0),
-      }),
+    anchor: locationSchema,
   })
   .superRefine((session, ctx) => {
     if (session.checkinRadiusM > session.broadcastRadiusM) {

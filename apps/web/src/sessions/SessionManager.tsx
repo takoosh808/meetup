@@ -47,10 +47,12 @@ export function SessionManager() {
     return () => window.clearInterval(intervalId);
   }, [token]);
 
+  // A string key so the 15s poll (new array, same sessions) doesn't restart GPS.
+  const liveSessionIds = sessions.filter((session) => session.status === "live" && session.has_anchor).map((session) => session.id).join(",");
+
   useEffect(() => {
-    if (!token || !navigator.geolocation?.watchPosition) return;
-    const liveSessions = sessions.filter((session) => session.status === "live" && session.has_anchor);
-    if (liveSessions.length === 0) return;
+    if (!token || !liveSessionIds || !navigator.geolocation?.watchPosition) return;
+    const ids = liveSessionIds.split(",");
 
     const watchId = navigator.geolocation.watchPosition(
       (position) => {
@@ -59,13 +61,10 @@ export function SessionManager() {
           longitude: position.coords.longitude,
           accuracyM: position.coords.accuracy,
         };
-        Promise.all(liveSessions.map((session) => sendHostLocation(token, session.id, location)))
+        Promise.all(ids.map((id) => sendHostLocation(token, id, location)))
           .then((responses) => {
-            setSessions((current) => current.map((session) => {
-              const responseIndex = liveSessions.findIndex((liveSession) => liveSession.id === session.id);
-              const response = responses[responseIndex];
-              return response?.status === "ended" ? { ...session, status: "ended" } : session;
-            }));
+            const ended = new Set(ids.filter((_, index) => responses[index].status === "ended"));
+            setSessions((current) => current.map((session) => ended.has(session.id) ? { ...session, status: "ended" } : session));
           })
           .catch((requestError) => {
             setError(requestError instanceof Error ? requestError.message : "Unable to update hosting location");
@@ -76,7 +75,7 @@ export function SessionManager() {
     );
 
     return () => navigator.geolocation.clearWatch(watchId);
-  }, [sessions, token]);
+  }, [liveSessionIds, token]);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();

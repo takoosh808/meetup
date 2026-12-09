@@ -53,6 +53,18 @@ describe("community graph", () => {
   });
 
   it("sends and accepts a friend request", async () => {
+    const ownerId = (await request(app).get("/auth/me").set("Authorization", `Bearer ${ownerToken}`)).body.user.id;
+    await request(app).post("/sessions").set("Authorization", `Bearer ${ownerToken}`).send({
+      title: "Owner pickup",
+      activityType: "soccer",
+      scheduledAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+      anchor: { latitude: 34, longitude: -118 },
+    });
+    const strangerView = await request(app)
+      .get(`/community/friends/${ownerId}/events`)
+      .set("Authorization", `Bearer ${memberToken}`);
+    expect(strangerView.body.events).toHaveLength(0);
+
     const sent = await request(app)
       .post("/community/friends/requests")
       .set("Authorization", `Bearer ${ownerToken}`)
@@ -70,5 +82,10 @@ describe("community graph", () => {
       .set("Authorization", `Bearer ${memberToken}`);
     expect(accepted.status).toBe(200);
     expect(accepted.body.status).toBe("accepted");
+
+    const friendView = await request(app)
+      .get(`/community/friends/${ownerId}/events`)
+      .set("Authorization", `Bearer ${memberToken}`);
+    expect(friendView.body.events).toHaveLength(1);
   });
 });

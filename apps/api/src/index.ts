@@ -45,6 +45,14 @@ export function createApp() {
   app.use("/community", communityRouter);
   app.use("/admin", adminRouter);
 
+  // Express 5 routes async errors here; 22P02 = malformed UUID or number in a path/query.
+  app.use((err: { code?: string; status?: number }, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    if (err.code === "22P02") return res.status(400).json({ error: "Invalid id" });
+    if (err.status && err.status < 500) return res.status(err.status).json({ error: "Invalid request" });
+    console.error(err);
+    res.status(500).json({ error: "Internal server error" });
+  });
+
   return app;
 }
 

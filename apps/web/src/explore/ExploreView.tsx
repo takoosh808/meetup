@@ -24,6 +24,7 @@ export function ExploreView() {
   const map = useRef<L.Map | null>(null);
   const markers = useRef<L.LayerGroup | null>(null);
   const latestPosition = useRef<GeolocationPosition | null>(null);
+  const lastLocationSentAt = useRef(0);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [activityFilter, setActivityFilter] = useState<ActivityType | "all">("all");
   const [discoveryRadiusM, setDiscoveryRadiusM] = useState(5000);
@@ -133,7 +134,10 @@ export function ExploreView() {
         fillColor: "#49dda9",
         fillOpacity: 0.95,
       });
-      marker.bindPopup(`<strong>${session.title}</strong><br>${session.status} · ${session.activity_type}`);
+      // Built from nodes, not an HTML string: titles are user input.
+      const popup = document.createElement("div");
+      popup.append(Object.assign(document.createElement("strong"), { textContent: session.title }), document.createElement("br"), `${session.status} · ${session.activity_type}`);
+      marker.bindPopup(popup);
       marker.on("click", () => {
         setSelectedSession(session);
         setIsHeadingThere(session.current_user_is_heading_there === true);
@@ -163,6 +167,9 @@ export function ExploreView() {
     const watchId = navigator.geolocation.watchPosition(
       (position) => {
         latestPosition.current = position;
+        // Moving phones report ~1/s; check-in only needs a fix every 10s (the button sends one on demand).
+        if (Date.now() - lastLocationSentAt.current < 10000) return;
+        lastLocationSentAt.current = Date.now();
         sendSessionLocation(token, selectedSession.id, {
           latitude: position.coords.latitude,
           longitude: position.coords.longitude,

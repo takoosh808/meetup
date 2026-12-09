@@ -133,12 +133,16 @@ export async function listGroupEvents(groupId: string) {
   return result.rows;
 }
 
-export async function listFriendEvents(friendId: string) {
+export async function listFriendEvents(userId: string, friendId: string) {
   const result = await pool.query(
     `SELECT id, title, activity_type, status, scheduled_at, duration_minutes
-     FROM sessions WHERE host_id = $1 AND status IN ('scheduled', 'live')
+     FROM sessions WHERE host_id = $2 AND status IN ('scheduled', 'live')
+       AND EXISTS (
+         SELECT 1 FROM friendships WHERE status = 'accepted'
+           AND ((requester_id = $1 AND addressee_id = $2) OR (requester_id = $2 AND addressee_id = $1))
+       )
      ORDER BY scheduled_at ASC LIMIT 50`,
-    [friendId]
+    [userId, friendId]
   );
   return result.rows;
 }
