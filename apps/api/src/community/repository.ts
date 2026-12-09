@@ -9,42 +9,56 @@ export interface GroupRecord {
   owner_name: string;
   is_member: boolean;
   priority_updates: boolean;
+  activity_type: string;
+  upcoming_count: number;
 }
 
-export async function createGroup(ownerId: string, name: string, description?: string) {
+export async function createGroup(ownerId: string, name: string, description?: string, activityType = "other") {
   const result = await pool.query<GroupRecord>(
     `WITH new_group AS (
-       INSERT INTO groups (owner_id, name, description) VALUES ($1, $2, $3)
-       RETURNING id, name, description
+       INSERT INTO groups (owner_id, name, description, activity_type) VALUES ($1, $2, $3, $4)
+       RETURNING id, name, description, activity_type
      ), membership AS (
        INSERT INTO group_members (group_id, user_id, role)
        SELECT id, $1, 'owner' FROM new_group
      )
-     SELECT id, name, description, 'owner'::text AS role, 1::integer AS member_count FROM new_group`,
-    [ownerId, name, description ?? null]
+     SELECT id, name, description, activity_type, 'owner'::text AS role, 1::integer AS member_count,
+       true AS is_member, false AS priority_updates, 0::integer AS upcoming_count
+     FROM new_group`,
+    [ownerId, name, description ?? null, activityType]
   );
   return result.rows[0];
 }
 
-export async function listGroupsForUser(userId: string) {
+export async function listGroupsForUser(userId: string, search = "") {
   const result = await pool.query<GroupRecord>(
-    `SELECT groups.id, groups.name, groups.description,
+    `SELECT groups.id, groups.name, groups.description, groups.activity_type,
        owner.display_name AS owner_name,
        COALESCE(membership.role, 'member') AS role,
-       COUNT(all_members.user_id)::integer AS member_count,
+       (SELECT COUNT(*) FROM group_members m WHERE m.group_id = groups.id)::integer AS member_count,
+       (SELECT COUNT(*) FROM sessions s WHERE s.group_id = groups.id
+         AND s.status IN ('scheduled', 'live'))::integer AS upcoming_count,
        membership.user_id IS NOT NULL AS is_member,
        COALESCE(membership.priority_updates, false) AS priority_updates
      FROM groups
      JOIN users owner ON owner.id = groups.owner_id
      LEFT JOIN group_members membership
        ON membership.group_id = groups.id AND membership.user_id = $1
-     LEFT JOIN group_members all_members ON all_members.group_id = groups.id
-     GROUP BY groups.id, groups.name, groups.description, owner.display_name,
-       membership.role, membership.user_id, membership.priority_updates
-     ORDER BY groups.created_at DESC`,
-    [userId]
+     WHERE $2 = '' OR groups.name ILIKE '%' || $2 || '%'
+     ORDER BY membership.user_id IS NOT NULL DESC, groups.created_at DESC
+     LIMIT 60`,
+    [userId, search.trim()]
   );
   return result.rows;
+}
+
+export async function removeGroupMember(groupId: string, userId: string) {
+  // Owners can't leave their own group; they delete it instead.
+  const result = await pool.query(
+    "DELETE FROM group_members WHERE group_id = $1 AND user_id = $2 AND role <> 'owner'",
+    [groupId, userId]
+  );
+  return result.rowCount === 1;
 }
 
 export async function addGroupMember(groupId: string, userId: string) {

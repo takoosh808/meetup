@@ -23,6 +23,11 @@ export interface SessionRecord {
   current_user_is_heading_there?: boolean | null;
   has_anchor?: boolean;
   checked_in_count?: number;
+  recurs_weekly?: boolean;
+  group_id?: string | null;
+  host_name?: string;
+  group_name?: string | null;
+  in_my_group?: boolean;
 }
 
 // Qualified so it works in joined queries too; every endpoint returns the same shape.
@@ -31,6 +36,7 @@ const sessionColumns = `
   sessions.description, sessions.status, sessions.scheduled_at, sessions.duration_minutes,
   sessions.broadcast_radius_m, sessions.checkin_radius_m, sessions.shutoff_radius_m,
   sessions.started_at, sessions.ended_at, sessions.created_at,
+  sessions.recurs_weekly, sessions.group_id,
   sessions.anchor_location IS NOT NULL AS has_anchor
 `;
 
@@ -46,16 +52,18 @@ export async function createSession(params: {
   durationMinutes: number;
   anchor?: { latitude: number; longitude: number; accuracyM: number };
   groupId?: string;
+  recursWeekly?: boolean;
 }): Promise<SessionRecord> {
   const result = await pool.query<SessionRecord>(
     `INSERT INTO sessions (
        host_id, title, activity_type, description, scheduled_at,
-       broadcast_radius_m, checkin_radius_m, shutoff_radius_m, anchor_location, anchor_accuracy_m, group_id, duration_minutes
+       broadcast_radius_m, checkin_radius_m, shutoff_radius_m, anchor_location, anchor_accuracy_m, group_id, duration_minutes,
+       recurs_weekly
      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
        CASE WHEN $9::double precision IS NULL OR $10::double precision IS NULL
          THEN NULL
          ELSE ST_SetSRID(ST_MakePoint($10, $9), 4326)::geography
-      END, $11, $12, $13)
+      END, $11, $12, $13, $14)
      RETURNING ${sessionColumns}`,
     [
       params.hostId,
@@ -71,21 +79,104 @@ export async function createSession(params: {
       params.anchor?.accuracyM ?? 0,
       params.groupId ?? null,
       params.durationMinutes,
+      params.recursWeekly ?? false,
     ]
   );
   return result.rows[0];
 }
 
+export async function updateSession(sessionId: string, hostId: string, params: {
+  title: string;
+  activityType: string;
+  description?: string;
+  scheduledAt: string;
+  broadcastRadiusM: number;
+  checkinRadiusM: number;
+  shutoffRadiusM: number;
+  durationMinutes: number;
+  anchor: { latitude: number; longitude: number; accuracyM: number };
+  groupId?: string;
+  recursWeekly?: boolean;
+}): Promise<SessionRecord | null> {
+  // A live event keeps its start time and place; everything else is editable until it ends.
+  const result = await pool.query<SessionRecord>(
+    `UPDATE sessions SET
+       title = $3, activity_type = $4, description = $5,
+       scheduled_at = CASE WHEN status = 'live' THEN scheduled_at ELSE $6 END,
+       broadcast_radius_m = $7, checkin_radius_m = $8, shutoff_radius_m = $9,
+       anchor_location = CASE WHEN status = 'live' THEN anchor_location
+         ELSE ST_SetSRID(ST_MakePoint($11, $10), 4326)::geography END,
+       anchor_accuracy_m = CASE WHEN status = 'live' THEN anchor_accuracy_m ELSE $12 END,
+       group_id = $13, duration_minutes = $14, recurs_weekly = $15
+     WHERE id = $1 AND host_id = $2 AND status <> 'ended'
+     RETURNING ${sessionColumns}`,
+    [
+      sessionId, hostId, params.title, params.activityType, params.description ?? null,
+      params.scheduledAt, params.broadcastRadiusM, params.checkinRadiusM, params.shutoffRadiusM,
+      params.anchor.latitude, params.anchor.longitude, params.anchor.accuracyM,
+      params.groupId ?? null, params.durationMinutes, params.recursWeekly ?? false,
+    ]
+  );
+  return result.rows[0] ?? null;
+}
+
+// Cancelling an upcoming event and clearing a past one are the same delete; a live one must end first.
+export async function deleteSession(sessionId: string, hostId: string) {
+  const result = await pool.query(
+    "DELETE FROM sessions WHERE id = $1 AND host_id = $2 AND status <> 'live'",
+    [sessionId, hostId]
+  );
+  return result.rowCount === 1;
+}
+
+const WEEK = "INTERVAL '7 days'";
+
+// Weekly events: an ended one spawns next week's copy; one whose window passed unstarted moves forward.
+export async function rollRecurringSessions() {
+  await pool.query(
+    `WITH ended AS (
+       UPDATE sessions SET recurs_weekly = false
+       WHERE recurs_weekly AND status = 'ended'
+       RETURNING *
+     )
+     INSERT INTO sessions (
+       host_id, title, activity_type, description, scheduled_at, duration_minutes,
+       broadcast_radius_m, checkin_radius_m, shutoff_radius_m, anchor_location, anchor_accuracy_m,
+       group_id, recurs_weekly
+     )
+     SELECT host_id, title, activity_type, description,
+       scheduled_at + ${WEEK} * GREATEST(1, CEIL(EXTRACT(EPOCH FROM now() - scheduled_at) / 604800)),
+       duration_minutes, broadcast_radius_m, checkin_radius_m, shutoff_radius_m,
+       anchor_location, anchor_accuracy_m, group_id, true
+     FROM ended`
+  );
+  await pool.query(
+    `WITH moved AS (
+       UPDATE sessions
+       SET scheduled_at = scheduled_at + ${WEEK} * CEIL(
+         EXTRACT(EPOCH FROM now() - (scheduled_at + duration_minutes * INTERVAL '1 minute')) / 604800
+       )
+       WHERE recurs_weekly AND status = 'scheduled'
+         AND scheduled_at + duration_minutes * INTERVAL '1 minute' <= now()
+       RETURNING id
+     )
+     DELETE FROM session_attendance WHERE session_id IN (SELECT id FROM moved)`
+  );
+}
+
 export async function listSessionsByHost(hostId: string): Promise<SessionRecord[]> {
   const result = await pool.query<SessionRecord>(
     `SELECT ${sessionColumns},
+       ST_Y(sessions.anchor_location::geometry) AS map_latitude,
+       ST_X(sessions.anchor_location::geometry) AS map_longitude,
        COUNT(attendance.user_id) FILTER (WHERE attendance.rsvp_status = 'checked_in')::integer AS checked_in_count,
       COUNT(attendance.user_id) FILTER (WHERE attendance.is_heading_there)::integer AS heading_there_count
      FROM sessions
      LEFT JOIN session_attendance attendance ON attendance.session_id = sessions.id
      WHERE sessions.host_id = $1
      GROUP BY sessions.id
-    ORDER BY sessions.scheduled_at ASC`,
+     ORDER BY sessions.scheduled_at DESC
+     LIMIT 200`,
     [hostId]
   );
   return result.rows;
@@ -108,6 +199,7 @@ export async function transitionSession(
   return result.rows[0] ?? null;
 }
 
+// shortcut: search and count filters run on the phone over these 200 rows; move them into SQL once a city has more.
 export async function listNearbySessions(params: {
   latitude: number;
   longitude: number;
@@ -123,8 +215,15 @@ export async function listNearbySessions(params: {
        COUNT(attendance.user_id) FILTER (WHERE attendance.rsvp_status = 'checked_in')::integer
          AS checked_in_count,
        MAX(CASE WHEN attendance.user_id = $4 THEN attendance.rsvp_status END) AS current_user_rsvp,
-       BOOL_OR(attendance.is_heading_there) FILTER (WHERE attendance.user_id = $4) AS current_user_is_heading_there
+       BOOL_OR(attendance.is_heading_there) FILTER (WHERE attendance.user_id = $4) AS current_user_is_heading_there,
+       host.display_name AS host_name,
+       grp.name AS group_name,
+       EXISTS (
+         SELECT 1 FROM group_members m WHERE m.group_id = sessions.group_id AND m.user_id = $4
+       ) AS in_my_group
      FROM sessions
+     JOIN users host ON host.id = sessions.host_id
+     LEFT JOIN groups grp ON grp.id = sessions.group_id
      LEFT JOIN session_attendance attendance ON attendance.session_id = sessions.id
      WHERE status IN ('scheduled', 'live')
        AND sessions.scheduled_at + sessions.duration_minutes * INTERVAL '1 minute' > now()
@@ -134,10 +233,34 @@ export async function listNearbySessions(params: {
          ST_SetSRID(ST_MakePoint($2, $1), 4326)::geography,
          $3
        )
-     GROUP BY sessions.id
-    ORDER BY sessions.scheduled_at ASC
-     LIMIT 100`,
+     GROUP BY sessions.id, host.id, grp.id
+     ORDER BY sessions.scheduled_at ASC
+     LIMIT 200`,
     [params.latitude, params.longitude, params.radiusM, params.userId]
+  );
+  return result.rows;
+}
+
+// Exact anchors are fine here: the caller already said they're going (same rule as directions).
+export async function listGoingSessions(userId: string) {
+  const result = await pool.query<{
+    id: string; title: string; status: string; scheduled_at: string; duration_minutes: number;
+    checkin_radius_m: number; latitude: number; longitude: number; rsvp_status: string;
+  }>(
+    `SELECT sessions.id, sessions.title, sessions.status, sessions.scheduled_at, sessions.duration_minutes,
+       sessions.checkin_radius_m, attendance.rsvp_status,
+       ST_Y(sessions.anchor_location::geometry) AS latitude,
+       ST_X(sessions.anchor_location::geometry) AS longitude
+     FROM session_attendance attendance
+     JOIN sessions ON sessions.id = attendance.session_id
+     WHERE attendance.user_id = $1
+       AND (attendance.is_heading_there OR attendance.rsvp_status = 'checked_in')
+       AND sessions.status IN ('scheduled', 'live')
+       AND sessions.anchor_location IS NOT NULL
+       AND sessions.scheduled_at + sessions.duration_minutes * INTERVAL '1 minute' > now()
+     ORDER BY sessions.scheduled_at ASC
+     LIMIT 20`,
+    [userId]
   );
   return result.rows;
 }
@@ -264,8 +387,10 @@ export async function updateHostLocation(params: {
 }): Promise<"live" | "ended"> {
   const result = await pool.query<{ status: "live" | "ended" }>(
     `UPDATE sessions
-     SET status = CASE WHEN geo.left_area THEN 'ended' ELSE 'live' END,
-     ended_at = CASE WHEN geo.left_area THEN now() ELSE sessions.ended_at END,
+     SET status = CASE WHEN geo.left_area AND sessions.host_seen_at IS NOT NULL THEN 'ended' ELSE 'live' END,
+     ended_at = CASE WHEN geo.left_area AND sessions.host_seen_at IS NOT NULL THEN now() ELSE sessions.ended_at END,
+     -- Shutoff arms only once the host has been at the spot, so starting early from elsewhere is safe.
+     host_seen_at = CASE WHEN geo.left_area THEN sessions.host_seen_at ELSE COALESCE(sessions.host_seen_at, now()) END,
      anchor_accuracy_m = GREATEST(sessions.anchor_accuracy_m, LEAST(GREATEST($5::double precision, 0), 150))
      FROM (
        SELECT id, NOT ST_DWithin(

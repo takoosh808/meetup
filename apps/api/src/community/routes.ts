@@ -1,8 +1,10 @@
 import { Router } from "express";
 import { z } from "zod";
 import { requireAuth } from "../auth/middleware";
+import { activityTypes } from "../sessions/schemas";
 import {
   addGroupMember,
+  removeGroupMember,
   createFriendRequest,
   createGroup,
   listFriendships,
@@ -19,19 +21,21 @@ import {
 const groupSchema = z.object({
   name: z.string().trim().min(2).max(80),
   description: z.string().trim().max(300).optional(),
+  activityType: z.enum(activityTypes).default("other"),
 });
 
 export const communityRouter = Router();
 communityRouter.use(requireAuth);
 
 communityRouter.get("/groups", async (req, res) => {
-  res.json({ groups: await listGroupsForUser(req.userId!) });
+  const search = typeof req.query.q === "string" ? req.query.q.slice(0, 80) : "";
+  res.json({ groups: await listGroupsForUser(req.userId!, search) });
 });
 
 communityRouter.post("/groups", async (req, res) => {
   const parsed = groupSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid group" });
-  res.status(201).json({ group: await createGroup(req.userId!, parsed.data.name, parsed.data.description) });
+  res.status(201).json({ group: await createGroup(req.userId!, parsed.data.name, parsed.data.description, parsed.data.activityType) });
 });
 
 communityRouter.post("/groups/:groupId/members", async (req, res) => {
@@ -42,6 +46,13 @@ communityRouter.post("/groups/:groupId/members", async (req, res) => {
     return res.status(403).json({ error: "Only the group owner can add members" });
   }
   await addGroupMember(req.params.groupId, userId.data);
+  res.status(204).send();
+});
+
+communityRouter.delete("/groups/:groupId/members/me", async (req, res) => {
+  if (!(await removeGroupMember(req.params.groupId, req.userId!))) {
+    return res.status(400).json({ error: "Not a member, or you own this group" });
+  }
   res.status(204).send();
 });
 

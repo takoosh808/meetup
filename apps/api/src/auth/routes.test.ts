@@ -95,5 +95,5 @@ describe("auth flow", () => {
       password: "newsecret123",
     });
     expect(newLogin.status).toBe(200);
-  });
+  }, 15_000); // five bcrypt hashes at cost 12 run close to the 5s default
 });

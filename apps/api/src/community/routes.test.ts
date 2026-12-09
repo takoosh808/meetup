@@ -45,6 +45,16 @@ describe("community graph", () => {
     expect(joinedGroup).toBeDefined();
     expect(joinedGroup.member_count).toBe(2);
 
+    const searched = await request(app).get("/community/groups?q=sunday volley").set("Authorization", `Bearer ${memberToken}`);
+    expect(searched.body.groups.some((group: { id: string }) => group.id === groupId)).toBe(true);
+    const missed = await request(app).get("/community/groups?q=zzzz-no-match").set("Authorization", `Bearer ${memberToken}`);
+    expect(missed.body.groups).toHaveLength(0);
+
+    const ownerLeave = await request(app).delete(`/community/groups/${groupId}/members/me`).set("Authorization", `Bearer ${ownerToken}`);
+    expect(ownerLeave.status).toBe(400);
+    const left = await request(app).delete(`/community/groups/${groupId}/members/me`).set("Authorization", `Bearer ${memberToken}`);
+    expect(left.status).toBe(204);
+
     const denied = await request(app)
       .post(`/community/groups/${groupId}/members`)
       .set("Authorization", `Bearer ${memberToken}`)

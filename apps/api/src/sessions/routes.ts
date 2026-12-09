@@ -2,7 +2,11 @@ import { Router } from "express";
 import { requireAuth } from "../auth/middleware";
 import {
   createSession,
+  deleteSession,
+  rollRecurringSessions,
+  updateSession,
   getDirectionsAnchor,
+  listGoingSessions,
   listNearbySessions,
   listSessionsByHost,
   isGroupMember,
@@ -32,7 +36,28 @@ sessionRouter.post("/", async (req, res) => {
   res.status(201).json({ session });
 });
 
+sessionRouter.put("/:sessionId", async (req, res) => {
+  const parsed = createSessionSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: "Invalid input", details: parsed.error.flatten() });
+  }
+  if (parsed.data.groupId && !(await isGroupMember(parsed.data.groupId, req.userId!))) {
+    return res.status(403).json({ error: "Join the group before creating a group session" });
+  }
+  const session = await updateSession(req.params.sessionId, req.userId!, parsed.data);
+  if (!session) return res.status(404).json({ error: "Session not found or already ended" });
+  res.json({ session });
+});
+
+sessionRouter.delete("/:sessionId", async (req, res) => {
+  if (!(await deleteSession(req.params.sessionId, req.userId!))) {
+    return res.status(404).json({ error: "Session not found, or still live: end it first" });
+  }
+  res.status(204).send();
+});
+
 sessionRouter.get("/mine", async (req, res) => {
+  await rollRecurringSessions();
   const sessions = await listSessionsByHost(req.userId!);
   res.json({ sessions });
 });
@@ -42,7 +67,7 @@ sessionRouter.post("/:sessionId/start", async (req, res) => {
   if (!session) {
     return res.status(404).json({ error: "Session not found or already ended" });
   }
-  void notifySessionStarted(session.id, session.title);
+  notifySessionStarted(session.id, session.title).catch((error) => console.error("Notify failed", error));
   res.json({ session });
 });
 
@@ -51,7 +76,12 @@ sessionRouter.post("/:sessionId/end", async (req, res) => {
   if (!session) {
     return res.status(404).json({ error: "Session not found or already ended" });
   }
+  await rollRecurringSessions();
   res.json({ session });
+});
+
+sessionRouter.get("/going", async (req, res) => {
+  res.json({ sessions: await listGoingSessions(req.userId!) });
 });
 
 sessionRouter.get("/nearby", async (req, res) => {

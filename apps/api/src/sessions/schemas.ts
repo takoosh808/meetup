@@ -25,6 +25,7 @@ export const createSessionSchema = z
     checkinRadiusM: z.number().int().min(10).max(200).default(40),
     shutoffRadiusM: z.number().int().min(100).max(5000).default(300),
     groupId: z.string().uuid().optional(),
+    recursWeekly: z.boolean().default(false),
     anchor: locationSchema,
   })
   .superRefine((session, ctx) => {

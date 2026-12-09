@@ -4,6 +4,7 @@ import express from "express";
 import { authRouter } from "./auth/routes";
 import { checkDatabaseConnection, ensureSchema } from "./db";
 import { sessionRouter } from "./sessions/routes";
+import { rollRecurringSessions } from "./sessions/repository";
 import { notificationRouter } from "./notifications/routes";
 import { communityRouter } from "./community/routes";
 import { adminRouter } from "./admin/routes";
@@ -61,6 +62,8 @@ if (require.main === module) {
   const app = createApp();
   ensureSchema()
     .then(() => {
+      // Moves unstarted weekly events forward; safe to run on every instance at once.
+      setInterval(() => rollRecurringSessions().catch((err) => console.error("Recurring roll failed", err)), 60_000);
       app.listen(port, () => {
         console.log(`meetup-api listening on port ${port}`);
       });

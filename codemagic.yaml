@@ -1,6 +1,7 @@
 workflows:
   ios-testflight:
     name: Meetup iOS TestFlight
+    max_build_duration: 60
     integrations:
       app_store_connect: Codemagic
     environment:
@@ -8,22 +9,34 @@ workflows:
         distribution_type: app_store
         bundle_identifier: com.meetup.community
       vars:
-        VITE_API_URL: https://meetup-2ltu.onrender.com
-      node: 20.14.0
+        # Inlined into the JS bundle at build time; must be HTTPS and reachable from a phone.
+        EXPO_PUBLIC_API_URL: https://meetup-2ltu.onrender.com
+      node: 22
       xcode: latest
+      cocoapods: default
+    # Manual starts keep macOS minutes down; to build on every push, uncomment:
+    # triggering:
+    #   events: [push]
+    #   branch_patterns:
+    #     - pattern: mobile-react-native
     scripts:
       - name: Install dependencies
-        script: npm install
-      - name: Build web bundle and sync Capacitor
-        script: npm run mobile:sync --workspace meetup-web
+        script: cd apps/mobile && npm ci
+      - name: Generate the iOS project from app.json
+        script: cd apps/mobile && npx expo prebuild --platform ios
+      - name: Apply iOS signing profiles
+        script: xcode-project use-profiles
+      - name: Set a build number TestFlight hasn't seen
+        script: cd apps/mobile/ios && agvtool new-version -all "$BUILD_NUMBER"
       - name: Build and publish iOS archive
         script: |
           xcode-project build-ipa \
-            --workspace "apps/web/ios/App/App.xcworkspace" \
-            --scheme "App"
+            --workspace "apps/mobile/ios/Meetup.xcworkspace" \
+            --scheme "Meetup"
     artifacts:
       - build/ios/ipa/*.ipa
       - /tmp/xcodebuild_logs/*.log
     publishing:
       app_store_connect:
         auth: integration
+        submit_to_testflight: true

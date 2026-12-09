@@ -151,6 +151,18 @@ export async function ensureSchema() {
       ADD COLUMN IF NOT EXISTS group_id UUID REFERENCES groups(id) ON DELETE SET NULL;
     `);
     await client.query(`
+      ALTER TABLE sessions ADD COLUMN IF NOT EXISTS recurs_weekly BOOLEAN NOT NULL DEFAULT false;
+      ALTER TABLE sessions ADD COLUMN IF NOT EXISTS host_seen_at TIMESTAMPTZ;
+      ALTER TABLE groups ADD COLUMN IF NOT EXISTS activity_type TEXT NOT NULL DEFAULT 'other';
+      CREATE TABLE IF NOT EXISTS expo_push_tokens (
+        token TEXT PRIMARY KEY,
+        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      );
+      CREATE INDEX IF NOT EXISTS expo_push_tokens_user_id_idx ON expo_push_tokens (user_id);
+      CREATE INDEX IF NOT EXISTS sessions_recurring_idx ON sessions (status) WHERE recurs_weekly;
+    `);
+    await client.query(`
       CREATE INDEX IF NOT EXISTS sessions_host_id_idx ON sessions (host_id);
       CREATE INDEX IF NOT EXISTS sessions_group_id_idx ON sessions (group_id) WHERE group_id IS NOT NULL;
       CREATE INDEX IF NOT EXISTS friendships_addressee_id_idx ON friendships (addressee_id);

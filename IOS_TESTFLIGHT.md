@@ -1,18 +1,35 @@
-# iOS TestFlight Spike
+# Developing the iOS app
 
-This branch packages the existing React/Vite client with Capacitor. The native project is in `apps/web/ios` and is intended to build on a remote macOS runner.
+The app is Expo / React Native in `apps/mobile`. The web app is no longer part of development; it stays only for the production admin panel.
 
-## Remote build
+## Local loop (seconds per change)
 
-1. Create a Codemagic account and connect the GitHub repository.
-2. Select the `ios-capacitor-spike` branch and use `codemagic.yaml`.
-3. Add `VITE_API_URL` as the deployed HTTPS API URL. Do not use `localhost`.
-4. In Apple Developer, register bundle ID `com.meetup.community` and create the App Store Connect integration required by Codemagic.
-5. Start the `ios-testflight` workflow. Codemagic supplies macOS, Xcode, CocoaPods, signing, and archive tooling.
-6. Install the resulting build through TestFlight on a physical iPhone.
+```bash
+docker compose up          # Postgres + API on :4000
+cd apps/mobile
+cp .env.example .env       # set your PC's LAN IP, e.g. http://192.168.1.10:4000
+npm install
+npm run start:go           # scan the QR code with the Expo Go app on your iPhone
+```
 
-The first spike uses foreground location only. Background tracking, native push, and App Store release configuration are separate follow-up work.
+Phone and PC must be on the same Wi-Fi. Windows may ask to allow Node through the firewall: allow it on private networks.
 
-## Local Windows checks
+Expo Go runs everything except **background check-in (geofencing)** and **push notifications**. Test those on TestFlight.
 
-Run `npm run build --workspace meetup-web` and then `npm run mobile:sync --workspace meetup-web`. These validate the web bundle and copy it into the iOS project, but Windows cannot run Xcode, CocoaPods, or the iOS simulator.
+## TestFlight (about 20 minutes per build)
+
+One-time setup:
+
+1. In Apple Developer, enable **Push Notifications** on the identifier `com.meetup.community`. Background location needs no capability.
+2. Push only: create a free Expo account, then in `apps/mobile` run `npx eas-cli@latest init`. This writes the project id into `app.json`. Then run `npx eas-cli@latest credentials`, pick iOS, and upload an APNs key. Expo's push service delivers through that key.
+3. Make sure the API at `EXPO_PUBLIC_API_URL` in `codemagic.yaml` is running this branch's code. The app calls `/sessions/going` and the other new endpoints.
+
+Each build: in Codemagic, start **Meetup iOS TestFlight** on branch `mobile-react-native`. It installs the app, generates the iOS project, signs it, numbers the build and uploads it. The build shows up in the TestFlight app on your phone once Apple finishes processing, usually 5–15 minutes.
+
+To build on every push instead, uncomment `triggering` in `codemagic.yaml`. Each build costs macOS minutes.
+
+## What to test on a real device
+
+- Tap **I'm going** on an event and choose **Always** for location. Close the app and walk into the event. You should show up as **here** without opening the app.
+- Join a group, have someone start one of its events, and check that the push arrives.
+- Host an event and start it. Walk past the shutoff distance and confirm it ends, but only after you'd arrived first.

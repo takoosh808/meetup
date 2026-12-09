@@ -2,6 +2,7 @@ import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "../index";
 import { ensureSchema, pool } from "../db";
+import { rollRecurringSessions } from "./repository";
 
 const app = createApp();
 const testEmail = `test-sessions-${Date.now()}@example.com`;
@@ -81,6 +82,8 @@ describe("session lifecycle", () => {
     expect(match.map_longitude).toBe(-118.4912);
     expect(match.heading_there_count).toBe(0);
     expect(match.current_user_rsvp).toBeNull();
+    expect(match.host_name).toBe("Session Host");
+    expect(match.in_my_group).toBe(false);
 
   });
 
@@ -110,6 +113,9 @@ describe("session lifecycle", () => {
     expect(match.heading_there_count).toBe(1);
     expect(match.current_user_rsvp).toBe("heading_there");
     expect(match.current_user_is_heading_there).toBe(true);
+
+    const going = await request(app).get("/sessions/going").set("Authorization", `Bearer ${token}`);
+    expect(going.body.sessions.map((session: { id: string }) => session.id)).toContain(sessionId);
 
     const checkedIn = await request(app)
       .post(`/sessions/${sessionId}/location`)
@@ -179,6 +185,52 @@ describe("session lifecycle", () => {
     expect(res.body.sessions).toHaveLength(1);
     expect(res.body.sessions[0].id).toBe(sessionId);
     expect(res.body.sessions[0].has_anchor).toBe(true);
+    expect(res.body.sessions[0].map_latitude).toBeCloseTo(34.0195);
+  });
+
+  it("edits an upcoming event and refuses to delete a live one", async () => {
+    const created = await request(app).post("/sessions").set("Authorization", `Bearer ${token}`)
+      .send({ ...sessionPayload, title: `${sessionPayload.title} edit`, anchor: { latitude: 34.0195, longitude: -118.4912 } });
+    const id = created.body.session.id;
+
+    const edited = await request(app).put(`/sessions/${id}`).set("Authorization", `Bearer ${token}`)
+      .send({ ...sessionPayload, title: "Renamed game", recursWeekly: true, anchor: { latitude: 34.02, longitude: -118.49 } });
+    expect(edited.status).toBe(200);
+    expect(edited.body.session.title).toBe("Renamed game");
+    expect(edited.body.session.recurs_weekly).toBe(true);
+
+    await request(app).post(`/sessions/${id}/start`).set("Authorization", `Bearer ${token}`);
+    const deleteLive = await request(app).delete(`/sessions/${id}`).set("Authorization", `Bearer ${token}`);
+    expect(deleteLive.status).toBe(404);
+
+    await request(app).post(`/sessions/${id}/end`).set("Authorization", `Bearer ${token}`);
+    const deleted = await request(app).delete(`/sessions/${id}`).set("Authorization", `Bearer ${token}`);
+    expect(deleted.status).toBe(204);
+
+    // Ending a weekly event queued next week's copy.
+    const next = await pool.query<{ scheduled_at: Date; status: string }>(
+      "SELECT scheduled_at, status FROM sessions WHERE title = 'Renamed game' AND host_id = (SELECT id FROM users WHERE email = $1)",
+      [testEmail]
+    );
+    expect(next.rows).toHaveLength(1);
+    expect(next.rows[0].status).toBe("scheduled");
+    expect(next.rows[0].scheduled_at.getTime()).toBeGreaterThan(Date.now() + 6 * 24 * 3600 * 1000);
+    await pool.query("DELETE FROM sessions WHERE title = 'Renamed game'");
+  });
+
+  it("moves an unstarted weekly event to next week once its window passes", async () => {
+    const created = await request(app).post("/sessions").set("Authorization", `Bearer ${token}`).send({
+      ...sessionPayload,
+      title: `${sessionPayload.title} weekly`,
+      recursWeekly: true,
+      scheduledAt: new Date(Date.now() - 3 * 3600 * 1000).toISOString(),
+      anchor: { latitude: 34.0195, longitude: -118.4912 },
+    });
+    await rollRecurringSessions();
+    const row = await pool.query<{ scheduled_at: Date }>("SELECT scheduled_at FROM sessions WHERE id = $1", [created.body.session.id]);
+    const movedBy = row.rows[0].scheduled_at.getTime() - new Date(created.body.session.scheduled_at).getTime();
+    expect(movedBy).toBe(7 * 24 * 3600 * 1000);
+    await pool.query("DELETE FROM sessions WHERE id = $1", [created.body.session.id]);
   });
 
   it("returns 400 instead of crashing on a malformed session id", async () => {
@@ -305,6 +357,17 @@ describe("session lifecycle", () => {
     await request(app)
       .post(`/sessions/${hostSessionId}/start`)
       .set("Authorization", `Bearer ${token}`);
+
+    const notArrivedYet = await request(app)
+      .post(`/sessions/${hostSessionId}/host-location`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ latitude: 34.03, longitude: -118.4912, accuracyM: 5 });
+    expect(notArrivedYet.body.status).toBe("live");
+
+    await request(app)
+      .post(`/sessions/${hostSessionId}/host-location`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ latitude: 34.0195, longitude: -118.4912, accuracyM: 5 });
 
     const nearby = await request(app)
       .post(`/sessions/${hostSessionId}/host-location`)

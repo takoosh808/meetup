@@ -54,4 +54,14 @@ describe("push subscriptions", () => {
       .send({ endpoint });
     expect(removed.status).toBe(204);
   });
+
+  it("stores and removes an Expo push token", async () => {
+    const bad = await request(app).post("/notifications/expo-token").set("Authorization", `Bearer ${token}`).send({ token: "nope" });
+    expect(bad.status).toBe(400);
+    const expoToken = `ExponentPushToken[test-${Date.now()}]`;
+    const saved = await request(app).post("/notifications/expo-token").set("Authorization", `Bearer ${token}`).send({ token: expoToken });
+    expect(saved.status).toBe(204);
+    const removed = await request(app).delete("/notifications/expo-token").set("Authorization", `Bearer ${token}`).send({ token: expoToken });
+    expect(removed.status).toBe(204);
+  });
 });

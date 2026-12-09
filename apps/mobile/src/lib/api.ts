@@ -1,0 +1,92 @@
+import * as SecureStore from "expo-secure-store";
+import type { ActivityType, Session } from "./events";
+
+export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? "http://localhost:4000";
+export const TOKEN_KEY = "meetup.token";
+
+export interface User { id: string; email: string; displayName: string; isAdmin: boolean }
+export interface Group {
+  id: string; name: string; description: string | null; activity_type: ActivityType;
+  role: "owner" | "member"; member_count: number; upcoming_count: number; owner_name: string;
+  is_member: boolean; priority_updates: boolean;
+}
+export interface Friendship {
+  requester_id: string; addressee_id: string; status: "pending" | "accepted" | "rejected";
+  requester_name: string; addressee_name: string; incoming: boolean; priority_updates: boolean;
+}
+export interface GoingSession {
+  id: string; title: string; status: string; scheduled_at: string; duration_minutes: number;
+  checkin_radius_m: number; latitude: number; longitude: number; rsvp_status: string;
+}
+export interface CommunityEvent { id: string; title: string; activity_type: ActivityType; status: string; scheduled_at: string; duration_minutes: number }
+export interface Location { latitude: number; longitude: number; accuracyM: number }
+export interface SessionInput {
+  title: string; activityType: ActivityType; description?: string; scheduledAt: string; durationMinutes: number;
+  broadcastRadiusM: number; checkinRadiusM: number; shutoffRadiusM: number; recursWeekly: boolean;
+  groupId?: string; anchor: Location;
+}
+
+// Read on every call so the background check-in task (no React tree) uses the same path.
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = await SecureStore.getItemAsync(TOKEN_KEY);
+  const res = await fetch(`${API_URL}${path}`, {
+    ...init,
+    headers: {
+      ...(init.body ? { "Content-Type": "application/json" } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...init.headers,
+    },
+  });
+  if (res.status === 204) return undefined as T;
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ApiError(res.status, body.error ?? `Request failed (${res.status})`);
+  return body as T;
+}
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) { super(message); }
+}
+
+const send = (method: string, body?: unknown): RequestInit => ({ method, body: body === undefined ? undefined : JSON.stringify(body) });
+
+export const api = {
+  login: (email: string, password: string) => request<{ token: string; user: User }>("/auth/login", send("POST", { email, password })),
+  signup: (email: string, password: string, displayName: string) =>
+    request<{ token: string; user: User }>("/auth/signup", send("POST", { email, password, displayName })),
+  me: () => request<{ user: User }>("/auth/me"),
+
+  nearby: (latitude: number, longitude: number, radiusM: number) =>
+    request<{ sessions: Session[] }>(`/sessions/nearby?latitude=${latitude}&longitude=${longitude}&radiusM=${radiusM}`),
+  going: () => request<{ sessions: GoingSession[] }>("/sessions/going"),
+  mine: () => request<{ sessions: Session[] }>("/sessions/mine"),
+  toggleGoing: (id: string) => request<{ isHeadingThere: boolean }>(`/sessions/${id}/rsvp`, send("POST")),
+  directions: (id: string) => request<{ anchor: { latitude: number; longitude: number } }>(`/sessions/${id}/directions`),
+  sendLocation: (id: string, location: Location) =>
+    request<{ attendanceStatus: "heading_there" | "checked_in" }>(`/sessions/${id}/location`, send("POST", location)),
+  sendHostLocation: (id: string, location: Location) =>
+    request<{ status: "live" | "ended" }>(`/sessions/${id}/host-location`, send("POST", location)),
+  createSession: (input: SessionInput) => request<{ session: Session }>("/sessions", send("POST", input)),
+  updateSession: (id: string, input: SessionInput) => request<{ session: Session }>(`/sessions/${id}`, send("PUT", input)),
+  deleteSession: (id: string) => request<void>(`/sessions/${id}`, send("DELETE")),
+  startSession: (id: string) => request<{ session: Session }>(`/sessions/${id}/start`, send("POST")),
+  endSession: (id: string) => request<{ session: Session }>(`/sessions/${id}/end`, send("POST")),
+  setTimeLeft: (id: string, remainingMinutes: number) =>
+    request<{ session: Session }>(`/sessions/${id}/time-limit`, send("POST", { remainingMinutes })),
+
+  groups: (q = "") => request<{ groups: Group[] }>(`/community/groups?q=${encodeURIComponent(q)}`),
+  createGroup: (name: string, activityType: ActivityType, description?: string) =>
+    request<{ group: Group }>("/community/groups", send("POST", { name, activityType, description })),
+  joinGroup: (id: string) => request<void>(`/community/groups/${id}/members`, send("POST", {})),
+  leaveGroup: (id: string) => request<void>(`/community/groups/${id}/members/me`, send("DELETE")),
+  setGroupPriority: (id: string, priority: boolean) => request<void>(`/community/groups/${id}/priority`, send("POST", { priority })),
+  groupEvents: (id: string) => request<{ events: CommunityEvent[] }>(`/community/groups/${id}/events`),
+
+  friends: () => request<{ friendships: Friendship[] }>("/community/friends"),
+  findUser: (username: string) =>
+    request<{ user: { id: string; display_name: string } }>(`/community/friends/by-username?username=${encodeURIComponent(username)}`),
+  requestFriend: (userId: string) => request<{ status: string }>("/community/friends/requests", send("POST", { userId })),
+  answerFriend: (requesterId: string, decision: "accept" | "reject") =>
+    request<{ status: string }>(`/community/friends/requests/${requesterId}/${decision}`, send("POST")),
+
+  registerPushToken: (token: string) => request<void>("/notifications/expo-token", send("POST", { token })),
+};

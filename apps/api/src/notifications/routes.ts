@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { requireAuth } from "../auth/middleware";
-import { deletePushSubscription, upsertPushSubscription } from "./repository";
+import { deleteExpoTokens, deletePushSubscription, upsertExpoToken, upsertPushSubscription } from "./repository";
 import { getVapidPublicKey } from "./service";
 
 const subscriptionSchema = z.object({
@@ -34,5 +34,21 @@ notificationRouter.delete("/subscription", async (req, res) => {
   const endpoint = z.string().url().safeParse(req.body?.endpoint);
   if (!endpoint.success) return res.status(400).json({ error: "Invalid push subscription endpoint" });
   await deletePushSubscription(req.userId!, endpoint.data);
+  res.status(204).send();
+});
+
+const expoTokenSchema = z.string().regex(/^Expo(nent)?PushToken\[[^\]]{1,200}\]$/);
+
+notificationRouter.post("/expo-token", async (req, res) => {
+  const token = expoTokenSchema.safeParse(req.body?.token);
+  if (!token.success) return res.status(400).json({ error: "Invalid Expo push token" });
+  await upsertExpoToken(req.userId!, token.data);
+  res.status(204).send();
+});
+
+notificationRouter.delete("/expo-token", async (req, res) => {
+  const token = expoTokenSchema.safeParse(req.body?.token);
+  if (!token.success) return res.status(400).json({ error: "Invalid Expo push token" });
+  await deleteExpoTokens([token.data], req.userId!);
   res.status(204).send();
 });

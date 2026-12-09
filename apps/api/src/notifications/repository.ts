@@ -42,3 +42,35 @@ export async function listPushSubscriptionsForSession(sessionId: string): Promis
   );
   return result.rows;
 }
+
+export async function upsertExpoToken(userId: string, token: string) {
+  await pool.query(
+    `INSERT INTO expo_push_tokens (token, user_id) VALUES ($1, $2)
+     ON CONFLICT (token) DO UPDATE SET user_id = EXCLUDED.user_id, updated_at = now()`,
+    [token, userId]
+  );
+}
+
+export async function deleteExpoTokens(tokens: string[], userId?: string) {
+  await pool.query(
+    "DELETE FROM expo_push_tokens WHERE token = ANY($1) AND ($2::uuid IS NULL OR user_id = $2)",
+    [tokens, userId ?? null]
+  );
+}
+
+// Same audience as web push: people going, plus members of the event's group.
+export async function listExpoTokensForSession(sessionId: string): Promise<string[]> {
+  const result = await pool.query<{ token: string }>(
+    `SELECT DISTINCT token FROM expo_push_tokens
+     WHERE user_id IN (
+       SELECT user_id FROM session_attendance
+       WHERE session_id = $1 AND rsvp_status IN ('heading_there', 'checked_in')
+       UNION
+       SELECT members.user_id FROM sessions
+       JOIN group_members members ON members.group_id = sessions.group_id
+       WHERE sessions.id = $1
+     )`,
+    [sessionId]
+  );
+  return result.rows.map((row) => row.token);
+}
